@@ -7,6 +7,7 @@ import { resolve, shipColors } from './parts.js';
 import { calibrate } from './calib.js';
 import { Acc, loft, tubeV, cyl, box, ellipsoid, loftRings, sArea } from './prims.js';
 import { shapePts, simplifyPts } from './curve.js';
+import { deriveCorners, c3Rings, smoothRings, buildCornerSolid, sliceTris } from './corners.js';
 import { buildFit, FIT_KINDS } from './fittings.js';
 
 export { loftRings };
@@ -182,6 +183,31 @@ export function buildModel(model, ship) {
     let fz = null; if (F) { let a = Infinity, b = -Infinity; for (const poly of F) for (const p of poly[0]) { a = Math.min(a, p[1]); b = Math.max(b, p[1]); } fz = a < b ? [a, b] : null; if (!fz) F = null; }
     const mirY = centered && top && halfDrawn(top.bb[1], top.bb[3]);
     const curvy = [side, top].some((o) => o && (o.p.curve || o.p.fillet > 0));
+    // khối theo góc 3D: luôn suy các vòng góc (điểm nắm trên 3D); khối người dùng đã kéo góc (c3) thì dựng theo c3
+    let autoC = null;
+    if (q.role === 'block' || q.role === 'wing') {
+      const cx = (ref.bb[0] + ref.bb[2]) / 2, lv = q.node.level ? (q.node.level - 1) * 2.6 : 0, hg = (q.p.num && q.p.num.h > 0 && q.p.num.h) || q.node.defH || 2.6;
+      const sIn = side ? { pts: side.p.curve || side.p.fillet > 0 ? simplifyPts(side.pts, 0.05, true) : side.raw } : null;
+      autoC = deriveCorners({ side: sIn, top: top ? { pts: top.raw, mirror: mirY } : null, front: F ? F.map((poly) => poly[0].slice(0, -1)) : null, zDef: [deckZ(cx) + lv, deckZ(cx) + lv + hg], yDef: defY(q, cx) });
+      if (autoC) { autoC.curve = !!(top && top.p.curve); autoC.fillet = top && top.p.fillet > 0 ? top.p.fillet : 0; autoC.sharp = top && !mirY && top.p.sharp ? top.p.sharp.slice() : []; }
+      const c3o = grp.find((o) => o.p.c3 && o.p.c3.rings && o.p.c3.rings.length >= 2 && o.p.c3.rings[0].length >= 3);
+      if (c3o) {
+        const c3 = c3o.p.c3, R = c3Rings(c3, ship), D = smoothRings(R, { curve: c3.curve, fillet: c3.fillet, sharp: c3.sharp }).map((r) => r.map((p) => p.slice()));
+        // đáy khối sát boong (vẽ hơi cao hơn boong) hạ ngập vào thân như cách dựng giao hình chiếu
+        if (q.role === 'block') for (const p of D[0]) { const dz = deckZ(p[0]); if (p[2] > dz - 0.05 && p[2] < dz + 0.45) p[2] = dz - 0.15; }
+        let x0c = Infinity, x1c = -Infinity, z1c = -Infinity, zlc = Infinity, ymc = 0; for (const r of D) for (const p of r) { x0c = Math.min(x0c, p[0]); x1c = Math.max(x1c, p[0]); z1c = Math.max(z1c, p[2]); zlc = Math.min(zlc, p[2]); ymc = Math.max(ymc, Math.abs(p[1])); }
+        const wv = grp.map((o) => o.p.win).find((v) => v !== undefined), winOn = wv !== undefined ? !!wv : !!q.node.bridge, acc = accFor(q.node), bh = z1c - zlc;
+        if (winOn && bh >= 1.4) acc.wb = [z1c - Math.min(1.55, 0.62 * bh), z1c - Math.min(0.45, 0.18 * bh)];
+        let res = null; mark(ids, () => { res = buildCornerSolid(acc, D); }); acc.wb = null;
+        const xs = []; const stp = Math.max(0.25, (x1c - x0c) / 40); for (let x = x0c + 0.005; x < x1c; x += stp) xs.push(x); xs.push(x1c - 0.005);
+        for (const r of R) for (const p of r) for (const e of [-0.006, 0.006]) if (p[0] + e > x0c && p[0] + e < x1c) xs.push(p[0] + e);
+        const slices = sliceTris(res ? res.T : [], [...new Set(xs.map((v) => +v.toFixed(4)))].sort((a, b) => a - b));
+        for (const id of ids) src[id] = (src[id] || '') + ' — đã chỉnh góc trên 3D';
+        blocks.push({ q, x0: x0c, x1: x1c, z1: z1c, ym: ymc, bridge: !!q.node.bridge });
+        solids.push({ ids, gid: ref.p.id, type: ref.p.type.slice(), cat: cat(ref), role: q.role, slices, corners: R, cornerOpts: { curve: !!c3.curve, fillet: c3.fillet || 0, sharp: (c3.sharp || []).slice() }, c3: c3o.p.id, sym: !!c3.sym, has: { side: !!side, top: !!top, front: !!fp, back: !!bp }, x0: x0c, x1: x1c, z0: zlc, z1: z1c });
+        return;
+      }
+    }
     const bb = ref.bb, xs = new Set(), stp = Math.max(curvy ? 0.18 : 0.25, (bb[2] - bb[0]) / (curvy ? 64 : 40));
     for (let x = bb[0] + 0.005; x < bb[2]; x += stp) xs.add(+x.toFixed(4));
     for (const o of [side, top]) if (o) for (const p of o.raw.length < o.pts.length ? o.raw : o.pts) for (const e of [-0.006, 0.006]) if (p[0] + e > bb[0] && p[0] + e < bb[2]) xs.add(+(p[0] + e).toFixed(4));
@@ -209,7 +235,7 @@ export function buildModel(model, ship) {
     const wv = grp.map((o) => o.p.win).find((v) => v !== undefined), winOn = wv !== undefined ? !!wv : !!q.node.bridge, acc = accFor(q.node), bh = z1 - zlo;
     if (winOn && bh >= 1.4) acc.wb = [z1 - Math.min(1.55, 0.62 * bh), z1 - Math.min(0.45, 0.18 * bh)];
     mark(ids, () => loftRings(acc, slices)); acc.wb = null;
-    if (slices.length) { blocks.push({ q, x0, x1, z1, ym, bridge: !!q.node.bridge }); solids.push({ ids, gid: ref.p.id, type: ref.p.type.slice(), cat: cat(ref), role: q.role, slices, has: { side: !!side, top: !!top, front: !!fp, back: !!bp }, x0, x1, z0: zlo, z1 }); }
+    if (slices.length) { blocks.push({ q, x0, x1, z1, ym, bridge: !!q.node.bridge }); solids.push({ ids, gid: ref.p.id, type: ref.p.type.slice(), cat: cat(ref), role: q.role, slices, corners: autoC ? autoC.rings : null, cornerOpts: autoC ? { curve: autoC.curve, fillet: autoC.fillet, sharp: autoC.sharp } : null, sym: autoC ? autoC.sym : false, c3: null, has: { side: !!side, top: !!top, front: !!fp, back: !!bp }, x0, x1, z0: zlo, z1 }); }
   };
   for (const q of P) {
     if (used.has(q)) continue; const n = q.node;

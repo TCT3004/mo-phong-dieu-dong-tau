@@ -4,7 +4,7 @@
 // thêm hai đèn chiếu khắp vòng trên cột: lưới kéo xanh trên trắng, nghề khác đỏ trên trắng. Đèn to dần theo khoảng cách
 // để ở xa vẫn thấy một chấm sáng; ngoài tầm nhìn (sương mù) thì tắt.
 import { buildModel } from './shipdraw/model.js';
-import { modelGroup } from './shipdraw/mesh3.js';
+import { modelGroup, farModel, lodGroup } from './shipdraw/mesh3.js';
 import { templateShip } from './fleet.js';
 import { Wake } from './wake.js';
 
@@ -18,8 +18,10 @@ export class TrafficView {
   tmpl(tpl) {
     if (this.cache.has(tpl)) return this.cache.get(tpl);
     const p = templateShip(tpl); if (!p) { this.cache.set(tpl, null); return null; }
-    const T = ((+p.tf || 3) + (+p.ta || 3)) / 2, geom = buildModel(p.model, { L: +p.loa, B: +p.B, D: +p.D || T * 1.6, T, cb: +p.cb || 0.6 });
-    const grp = modelGroup(this.T3, geom, { shadows: false }); grp.userData = {};
+    const T = ((+p.tf || 3) + (+p.ta || 3)) / 2, dims = { L: +p.loa, B: +p.B, D: +p.D || T * 1.6, T, cb: +p.cb || 0.6 }, geom = buildModel(p.model, dims);
+    // bản gần: bóng góc khuất + gộp lưới; ngoài 700 m: bản xa bỏ lan can, chi tiết nhỏ
+    let far = null; try { far = modelGroup(this.T3, buildModel(farModel(p.model), dims), { shadows: false, merge: true }); } catch (e) { far = null; }
+    const grp = lodGroup(this.T3, modelGroup(this.T3, geom, { shadows: false, ao: true, aoCell: Math.max(0.2, dims.L / 120), merge: true }), far, 700); grp.userData = {};
     const t = { grp, geom, T, trawl: /lưới kéo/.test(p.name || '') }; this.cache.set(tpl, t); return t;
   }
   make(v, t) {

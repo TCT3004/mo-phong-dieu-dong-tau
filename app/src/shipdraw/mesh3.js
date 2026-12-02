@@ -1,6 +1,8 @@
 // Đổi mô hình (tọa độ tàu) sang nhóm three.js của cảnh: X = y (mạn phải), Y = z − T (gốc ở đường nước), Z = −x (mũi về −Z).
 // Phép đổi trục này đảo chiều (định thức −1) nên tam giác dựng theo quy ước của model.js ra mặt hướng ra ngoài.
 // Mặt mượt: pháp tuyến lấy trung bình các mặt kề nhau gãy dưới «góc gãy» (mặt cong nhìn liền, góc thật vẫn sắc).
+import { bakeAOVolume } from './ao.js';
+
 export function toLocal(geom, x, y, z) { return [y, z - geom.dims.T, -x]; }
 
 // tam giác hóa rời (mỗi tam giác 3 đỉnh riêng) + pháp tuyến theo góc gãy; roofCol: tô mặt hướng lên (nóc) bằng màu boong
@@ -36,20 +38,37 @@ function creased(it, T, creaseDeg, roofCol, piv) {
 // vật liệu sơn tàu (PBR); có dải cửa kính thì shader vẽ kính tối màu có khung dọc
 function shipMat(THREE, o) {
   const m = new THREE.MeshStandardMaterial({ color: o.color, vertexColors: o.vc, roughness: o.rough === undefined ? 0.7 : o.rough, metalness: o.metal || 0.04, side: o.side });
-  if (o.win) {
-    m.onBeforeCompile = (s) => {
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aWin; varying vec2 vWin; varying vec3 vLoc; varying vec3 vONrm;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvWin = aWin; vLoc = position; vONrm = normal;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vWin; varying vec3 vLoc; varying vec3 vONrm; float gWin = 0.0;')
-        .replace('#include <color_fragment>', `#include <color_fragment>
+  if (!o.win && !o.ao) { m.userData.o = o; return m; }
+  m.onBeforeCompile = (s) => {
+    let vd = '', vb = '', fd = '';
+    if (o.win) { vd += 'attribute vec2 aWin; varying vec2 vWin; varying vec3 vLoc; varying vec3 vONrm;\n'; vb += 'vWin = aWin; vLoc = position; vONrm = normal;\n'; fd += 'varying vec2 vWin; varying vec3 vLoc; varying vec3 vONrm; float gWin = 0.0;\n'; }
+    if (o.ao) {
+      Object.assign(s.uniforms, { aoTex: { value: o.ao.tex }, aoO: { value: o.ao.o }, aoS: { value: o.ao.s }, aoOff: { value: o.ao.off } });
+      vd += 'varying vec3 vAoP; varying vec3 vAoN;\n'; vb += 'vAoP = position; vAoN = normal;\n'; fd += 'uniform highp sampler3D aoTex; uniform vec3 aoO; uniform vec3 aoS; uniform float aoOff; varying vec3 vAoP; varying vec3 vAoN;\n';
+    }
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + vd).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + vb);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + fd);
+    if (o.win) {
+      s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
         if (vWin.y > vWin.x && vLoc.y > vWin.x && vLoc.y < vWin.y && abs(vONrm.y) < 0.55) {
           vec2 hn = normalize(vONrm.xz + vec2(1e-5)); float tc = dot(vLoc.xz, vec2(-hn.y, hn.x)); float fr = fract(tc / 1.15); float ed = min(vLoc.y - vWin.x, vWin.y - vLoc.y);
           if (fr > 0.06 && ed > 0.06) { diffuseColor.rgb = vec3(0.03, 0.045, 0.06); gWin = 1.0; } }`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.08, gWin);')
         .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.3, gWin);');
-    };
-    m.customProgramCacheKey = () => 'shipwin';
-  }
-  return m;
+    }
+    // bóng góc khuất: lấy mẫu khối ô 3D tại điểm lệch khỏi mặt theo pháp tuyến (mặt sau của tấm hai mặt thì lệch về phía kia)
+    if (o.ao) s.fragmentShader = s.fragmentShader.replace('#include <aomap_fragment>', `#include <aomap_fragment>
+      { vec3 an = normalize(vAoN) * (gl_FrontFacing ? 1.0 : -1.0); float aoV = pow(texture(aoTex, (vAoP + an * aoOff - aoO) / aoS).r, 1.6);
+        reflectedLight.indirectDiffuse *= aoV; reflectedLight.indirectSpecular *= aoV; reflectedLight.directDiffuse *= mix(1.0, aoV, 0.6); reflectedLight.directSpecular *= mix(1.0, aoV, 0.6); }`);
+  };
+  m.customProgramCacheKey = () => 'ship' + (o.win ? 'w' : '') + (o.ao ? 'a' : '');
+  m.userData.o = o; return m;
+}
+// khối bóng góc khuất → texture 3D (một kênh, nội suy tuyến tính)
+export function aoTexture(THREE, v) {
+  const t = new THREE.Data3DTexture(v.data, v.nx, v.ny, v.nz); t.format = THREE.RedFormat; t.type = THREE.UnsignedByteType; t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter;
+  t.wrapS = t.wrapT = t.wrapR = THREE.ClampToEdgeWrapping; t.unpackAlignment = 1; t.needsUpdate = true;
+  return { tex: t, o: new THREE.Vector3(v.o[0], v.o[1], v.o[2]), s: new THREE.Vector3(v.s[0], v.s[1], v.s[2]), off: v.off };
 }
 // chữ số hiệu mạn (canvas) — chỉ có trong trình duyệt
 function decalTex(THREE, d, dark) {
@@ -71,9 +90,8 @@ export function accMesh(THREE, acc, pivot, T) {
 export function modelGroup(THREE, geom, opt = {}) {
   const g = new THREE.Group(), T = geom.dims.T, roof = geom.roofDeck !== false && geom.colors ? geom.colors.deck : null;
   g.userData.spin = []; g.userData.anchors = [];
-  for (const it of geom.items) {
-    const piv = it.pivot ? [it.pivot[1], it.pivot[2] - T, -it.pivot[0]] : null;
-    const r = creased(it, T, it.crease || (it.tag === 'hullside' ? 42 : 34), it.tag === 'roof' ? roof : null, piv);
+  const built = geom.items.map((it) => { const piv = it.pivot ? [it.pivot[1], it.pivot[2] - T, -it.pivot[0]] : null; return { it, piv, r: creased(it, T, it.crease || (it.tag === 'hullside' ? 42 : 34), it.tag === 'roof' ? roof : null, piv) }; });
+  for (const { it, piv, r } of built) {
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(r.pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(r.nor, 3));
     if (r.col) geo.setAttribute('color', new THREE.BufferAttribute(r.col, 3)); if (r.win) geo.setAttribute('aWin', new THREE.BufferAttribute(r.win, 2));
     const metal = it.col === 0x3a3f44, mesh = new THREE.Mesh(geo, shipMat(THREE, { color: r.col ? 0xffffff : it.col, vc: !!r.col, side: opt.inside && it.flat ? THREE.FrontSide : THREE.DoubleSide, win: !!r.win, rough: metal ? 0.45 : it.tag === 'deck' ? 0.85 : 0.68, metal: metal ? 0.5 : 0.04 }));
@@ -89,8 +107,50 @@ export function modelGroup(THREE, geom, opt = {}) {
     const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, side: THREE.DoubleSide, roughness: 0.7, metalness: 0 }));
     m.userData.decal = true; if (opt.shadows) m.receiveShadow = true; g.add(m);
   }
+  // bóng góc khuất (opt.ao): khối ô 3D nướng sẵn, shader sơn tàu lấy mẫu
+  if (opt.ao) applyAO(THREE, g, geom.dims.L || 50, opt.aoCell ? { cell: opt.aoCell } : {});
+  if (opt.merge) mergeMeshes(THREE, g);
   return g;
 }
+// nướng bóng góc khuất cho một nhóm mô hình đã dựng (mọi mesh làm vật che; mesh sơn tàu không quay thì nhận bóng):
+// thay vật liệu bằng bản có lấy mẫu khối ô 3D. Trả thời gian (ms) hoặc -1 nếu không làm được
+export function applyAO(THREE, g, L, opt = {}) {
+  const t0 = performance.now(), meshes = g.children.filter((m) => m.isMesh && !m.userData.decal);
+  const v = bakeAOVolume(meshes.map((m) => ({ pos: m.geometry.attributes.position.array, off: [m.position.x, m.position.y, m.position.z] })), L, opt); if (!v) return -1;
+  const aoT = aoTexture(THREE, v); if (g.userData.aoTex) g.userData.aoTex.dispose(); g.userData.aoTex = aoT.tex;
+  for (const m of meshes) { const o = m.material.userData.o; if (!o || m.position.lengthSq() > 0) continue; const old = m.material; m.material = shipMat(THREE, Object.assign({}, o, { ao: aoT })); old.dispose(); }
+  return performance.now() - t0;
+}
+// gộp các mesh cùng kiểu sơn (độ nhám, kim loại, mặt vẽ) thành một — ít lệnh vẽ; màu riêng từng mesh chuyển vào màu đỉnh.
+// Phần quay (radar), quả neo, số hiệu mạn giữ riêng
+export function mergeMeshes(THREE, g) {
+  const groups = new Map();
+  for (const m of g.children) {
+    if (!m.isMesh || m.userData.decal || m.userData.spin || m.userData.anchor || m.position.lengthSq() > 0 || !m.material.userData.o) continue;
+    const o = m.material.userData.o, key = [o.rough, o.metal, o.side, o.ao ? 1 : 0].join('|'); (groups.get(key) || groups.set(key, []).get(key)).push(m);
+  }
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    let n = 0, win = false; for (const m of list) { n += m.geometry.attributes.position.count; if (m.geometry.attributes.aWin) win = true; }
+    const P = new Float32Array(n * 3), N = new Float32Array(n * 3), C = new Float32Array(n * 3), W = win ? new Float32Array(n * 2) : null; let k = 0;
+    for (const m of list) {
+      const a = m.geometry.attributes, c = a.position.count; P.set(a.position.array, k * 3); N.set(a.normal.array, k * 3);
+      if (a.color) C.set(a.color.array, k * 3); else { const col = m.material.color; for (let i = 0; i < c; i++) { C[(k + i) * 3] = col.r; C[(k + i) * 3 + 1] = col.g; C[(k + i) * 3 + 2] = col.b; } }
+      if (W && a.aWin) W.set(a.aWin.array, k * 2);
+      k += c;
+    }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(N, 3)); geo.setAttribute('color', new THREE.BufferAttribute(C, 3)); if (W) geo.setAttribute('aWin', new THREE.BufferAttribute(W, 2));
+    const o0 = list[0].material.userData.o, mesh = new THREE.Mesh(geo, shipMat(THREE, Object.assign({}, o0, { color: 0xffffff, vc: true, win })));
+    mesh.castShadow = list[0].castShadow; mesh.receiveShadow = list[0].receiveShadow;
+    for (const m of list) { g.remove(m); m.geometry.dispose(); m.material.dispose(); }
+    g.add(mesh);
+  }
+  return g;
+}
+// mô hình xa (LOD): bỏ lan can và chi tiết thư viện nhỏ (cạnh lớn nhất dưới 2,5 m)
+export function farModel(model) { return Object.assign({}, model, { fits: (model.fits || []).filter((f) => Math.max(+f.l || 0, +f.w || 0, +f.h || 0) >= 2.5), opts: Object.assign({}, model.opts, { rails: false, roofRails: false }) }); }
+// gộp bản gần / bản xa thành THREE.LOD (renderer tự chọn theo khoảng cách tới camera)
+export function lodGroup(THREE, near, far, dist) { const l = new THREE.LOD(); l.addLevel(near, 0); if (far) l.addLevel(far, dist); return l; }
 // bầu trời dịu làm nguồn phản chiếu cho sơn tàu (PBR): trời xanh nhạt, chân trời sáng, mặt biển tối
 export function skyEnv(THREE, r) {
   const sc = new THREE.Scene(), geo = new THREE.SphereGeometry(10, 32, 16), c = [], P = geo.attributes.position;

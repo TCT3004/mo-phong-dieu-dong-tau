@@ -146,7 +146,7 @@ export class View3D {
   // tàu vẽ từ sơ đồ (thông số tàu có `model`): dựng theo mô hình; lỗi thì quay về tàu đơn giản
   buildShipModel(M) {
     const T = M.d, geom = buildModel(M.p.model, { L: M.loa, B: M.B, D: +M.p.D || M.d * 1.6, T, cb: +M.p.cb || 0.6 }), g = this.shipG;
-    const mg = modelGroup(THREE, geom, { inside: true, shadows: this.shadows }); g.add(mg); this.shipGeom = geom; this.spin = mg.userData.spin || []; this.modelAnch = mg.userData.anchors || [];
+    const mg = modelGroup(THREE, geom, { inside: true, shadows: this.shadows, ao: true, merge: true }); g.add(mg); this.shipGeom = geom; this.spin = mg.userData.spin || []; this.modelAnch = mg.userData.anchors || [];
     if (this.shadows) { const sc = this.sun.shadow.camera, R = Math.max(20, geom.dims.L * 0.62); sc.left = -R; sc.right = R; sc.top = R; sc.bottom = -R; sc.near = 1; sc.far = Math.max(400, geom.dims.L * 8); sc.updateProjectionMatrix(); }
     const e = geom.eye, H = geom.hull, hbE = H.hb(Math.max(H.xa, Math.min(H.xf, e.x)));
     this.dim = { L: geom.dims.L, B: geom.dims.B, fb: geom.dims.fb, shh: Math.max(3, e.z - T - geom.dims.fb + 1.6), bridgeX: e.x, eye: e.z - T, eyeY: e.y || 0, wingY: hbE + 0.4 };

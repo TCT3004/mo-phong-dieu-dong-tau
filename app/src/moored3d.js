@@ -2,7 +2,7 @@
 // nhấp nhô nhẹ theo sóng (đậu bến bị dây giữ nên lắc ít hơn đậu neo), dây buộc võng nhẹ, neo nằm đáy + xích, đèn ban đêm
 // (đèn chiếu boong; đậu neo thì đèn neo mũi / lái).
 import { buildModel } from './shipdraw/model.js';
-import { modelGroup, accMesh } from './shipdraw/mesh3.js';
+import { modelGroup, accMesh, farModel, lodGroup } from './shipdraw/mesh3.js';
 import { genModel } from './shipdraw/shipgen.js';
 import { buildFit } from './shipdraw/fittings.js';
 import { Acc } from './shipdraw/prims.js';
@@ -30,7 +30,9 @@ export class MooredView {
     if (this.cache.has(ck)) return this.cache.get(ck);
     const THREE = this.T3, T = ((+p.tf || 3) + (+p.ta || 3)) / 2, dims = { L: +p.loa || 50, B: +p.B || 9, D: +p.D || T * 1.6, T, cb: +p.cb || 0.6 };
     let geom = null; try { geom = buildModel(p.model && p.model.parts && p.model.parts.length ? p.model : simpleModel(p), dims); } catch (e) { console.warn('tàu đậu: không dựng được mô hình', e); geom = buildModel(simpleModel(p), dims); }
-    const grp = modelGroup(THREE, geom, { shadows: false }); grp.userData = {}; // bỏ danh sách mesh trong userData để clone nhẹ
+    // bản gần: bóng góc khuất + gộp lưới; ngoài 700 m: bản xa bỏ lan can, chi tiết nhỏ
+    const src = p.model && p.model.parts && p.model.parts.length ? p.model : simpleModel(p); let far = null; try { far = modelGroup(THREE, buildModel(farModel(src), dims), { shadows: false, merge: true }); } catch (e) { far = null; }
+    const grp = lodGroup(THREE, modelGroup(THREE, geom, { shadows: false, ao: true, aoCell: Math.max(0.2, dims.L / 120), merge: true }), far, 700); grp.userData = {}; // bỏ danh sách mesh trong userData để clone nhẹ
     const t = { grp, geom, T }; this.cache.set(ck, t); return t;
   }
   // dựng lại khi danh sách tàu (id / loại) đổi. pmap: ref → thông số tàu trong kho
