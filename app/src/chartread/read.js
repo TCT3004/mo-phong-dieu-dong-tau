@@ -1,18 +1,19 @@
 // Đọc số độ sâu và độ cao trên ảnh chỉ số màu của tờ hải đồ (theo từng khối để tiết kiệm bộ nhớ).
 // Số đo sâu: chữ nghiêng, phần thập phân là chữ số nhỏ thấp hơn (12₆ = 12,6 m), gạch chân = độ cao bãi cạn (âm).
-// Độ cao: chữ đứng có chấm «•» bên trái hoặc phải (chấm = vị trí đỉnh), số trong ngoặc «(42)» cạnh / dưới tên hòn = độ cao cả hòn.
+// Độ cao (chữ đứng: số có chấm, số trong ngoặc): xem heights.js.
 import { label, dilate } from './img.js';
 import { INK, SLANT, deshear, classifyItalic, classifyUpright } from './digits.js';
+import { readHeights } from './heights.js';
 
 // bit cờ của điểm đo sâu
 export const F_DRY = 1, F_SUSPECT = 2, F_USER = 4, F_EDIT = 8;
 
 // cắt một khối [X0, Y0, X0+w, Y0+h) của ảnh chỉ số → mảng độ đậm, mặt nạ mực
 function blockArrays(idx, W, X0, Y0, w, h, P) {
-  const dk = new Uint8Array(w * h), core = new Uint8Array(w * h), soft = new Uint8Array(w * h), cls = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) { const s = (Y0 + y) * W + X0, o = y * w; for (let x = 0; x < w; x++) { const c = idx[s + x]; dk[o + x] = P.dark[c]; core[o + x] = P.core[c]; soft[o + x] = P.soft[c]; cls[o + x] = P.cls[c]; } }
+  const dk = new Uint8Array(w * h), core = new Uint8Array(w * h), soft = new Uint8Array(w * h), cls = new Uint8Array(w * h), line = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) { const s = (Y0 + y) * W + X0, o = y * w; for (let x = 0; x < w; x++) { const c = idx[s + x]; dk[o + x] = P.dark[c]; core[o + x] = P.core[c]; soft[o + x] = P.soft[c]; cls[o + x] = P.cls[c]; line[o + x] = P.line[c]; } }
   const g = dilate(core, w, h, 3), ink = new Uint8Array(w * h); for (let i = 0; i < ink.length; i++) ink[i] = soft[i] & g[i];
-  return { dk, ink, cls };
+  return { dk, ink, cls, line };
 }
 
 // gom nét thành chữ số (sau khi giãn 1 điểm ảnh), gom chữ số cạnh nhau cùng hàng thành cụm số
@@ -120,45 +121,10 @@ function readSounding(t, lab, dk, w, h, k) {
   return { v, dry, txt: txt + (subs.length ? '_' + subs[0].c : ''), x: cx, y: cy, h: hm, conf: Math.min(...res.map((r) => r.conf)) };
 }
 
-// cắt chữ số đứng theo thành phần liên thông (chữ đậm, rời nhau), mảnh vụn chồng cột thì gộp
-function uprightPieces(im, tw, th) {
-  const b = new Uint8Array(tw * th); for (let i = 0; i < b.length; i++) b[i] = im[i] > INK ? 1 : 0;
-  const { lab, n, st } = label(b, tw, th, true), C = [];
-  for (let k = 1; k < n; k++) if (st[k * 5 + 4] >= 4) C.push({ a: st[k * 5], b: st[k * 5 + 2] + 1, y0: st[k * 5 + 1], y1: st[k * 5 + 3] + 1, n: st[k * 5 + 4], ks: [k] });
-  C.sort((p, q) => p.a - q.a); const M = [];
-  for (const q of C) {
-    const m = M[M.length - 1];
-    if (m) { const ov = Math.min(m.b, q.b) - Math.max(m.a, q.a);
-      if (ov > 0.6 * Math.min(m.b - m.a, q.b - q.a) && (q.n < 0.3 * m.n || m.n < 0.3 * q.n)) { m.a = Math.min(m.a, q.a); m.b = Math.max(m.b, q.b); m.y0 = Math.min(m.y0, q.y0); m.y1 = Math.max(m.y1, q.y1); m.ks.push(...q.ks); m.n += q.n; continue; } }
-    M.push(q);
-  }
-  for (const q of M) { const ww = q.b - q.a, hh = q.y1 - q.y0, o = new Float32Array(ww * hh), ks = new Set(q.ks);
-    for (let y = 0; y < hh; y++) for (let x = 0; x < ww; x++) { const i = (y + q.y0) * tw + x + q.a; if (ks.has(lab[i])) o[y * ww + x] = im[i]; }
-    q.img = o; q.w = ww; q.h = hh; }
-  return M;
-}
-function readUpright(t, lab, dk, w, h, paren) {
-  const { im, tw, th } = tokImg(t, lab, dk, w, h, 1); let P = uprightPieces(im, tw, th);
-  if (paren) {
-    if (P.length < 3) return null;
-    const hin = P.slice(1, -1).map((p) => p.h).sort((a, b) => a - b)[(P.length - 2) >> 1];
-    for (const q of [P[0], P[P.length - 1]]) if (q.w > 0.45 * hin || q.h < 1.08 * hin) return null;
-    P = P.slice(1, -1);
-  }
-  if (!P.length) return null;
-  const hm = Math.max(...P.map((p) => p.h)); let txt = '', sims = [];
-  for (const p of P) {
-    if (p.h < 0.35 * hm && p.w < 0.4 * hm && txt && txt.indexOf('.') < 0) { txt += '.'; continue; }
-    const r = classifyUpright(p.img, p.w, p.h); if (!r) return null; txt += r.c; sims.push(r.sim);
-  }
-  if (!sims.length || Math.min(...sims) < 0.7 || txt.replace('.', '').length > 4 || txt.endsWith('.')) return null;
-  return { v: parseFloat(txt), sim: Math.min(...sims) };
-}
-
 // đọc một khối; trả về điểm có tâm nằm trong lõi khối [cx0, cy0, cx1, cy1) (tọa độ ảnh tờ)
 export function readBlock(idx, W, H, P, k, X0, Y0, w, h, core) {
-  const { dk, ink, cls } = blockArrays(idx, W, X0, Y0, w, h, P), { T, lab } = tokens(ink, w, h, k);
-  const snd = [], hts = [];
+  const { dk, ink, cls, line } = blockArrays(idx, W, X0, Y0, w, h, P), { T, lab } = tokens(ink, w, h, k);
+  const snd = [];
   const inCore = (x, y) => x + X0 >= core[0] && x + X0 < core[2] && y + Y0 >= core[1] && y + Y0 < core[3];
   const accepted = new Set();
   for (let i = 0; i < T.length; i++) {
@@ -178,29 +144,8 @@ export function readBlock(idx, W, H, P, k, X0, Y0, w, h, core) {
   }
   const out = [];
   for (const o of snd) { if (!inCore(o.x, o.y)) continue; out.push({ x: o.x + X0, y: o.y + Y0, v: o.v, dry: o.dry, txt: o.txt, h: o.h, conf: o.conf, bg: o.bg }); }
-  // ---- độ cao: chấm tròn nhỏ + số đứng cạnh bên
-  const { st, n } = label(ink, w, h, true), tb = T;
-  const used = new Set();
-  for (let i = 1; i < n; i++) {
-    const dx0 = st[i * 5], dy0 = st[i * 5 + 1], dw = st[i * 5 + 2] - dx0 + 1, dh = st[i * 5 + 3] - dy0 + 1, ar = st[i * 5 + 4];
-    if (dw < 3 * k || dw > 9 * k || dh < 3 * k || dh > 9 * k || ar <= 0.6 * dw * dh || Math.abs(dw - dh) > 2 * k) continue;
-    const cy = dy0 + dh / 2, cx = dx0 + dw / 2; if (!inCore(cx, cy)) continue;
-    let got = null;
-    for (let j = 0; j < tb.length && !got; j++) {
-      const t = tb[j]; if (used.has(j) || !(t.y0 < cy && t.y1 > cy && t.y1 - t.y0 >= 13 * k)) continue;
-      const right = t.x0 > dx0 + dw && t.x0 < dx0 + dw + 14 * k, left = t.x1 < dx0 && t.x1 > dx0 - 12 * k; if (!right && !left) continue;
-      const r = readUpright(t, lab, dk, w, h, false); if (!r || (r.v < 2 && Number.isInteger(r.v))) continue;
-      if (bgOf(cls, w, h, Math.min(dx0, t.x0) - 6, t.y0 - 6, Math.max(dx0 + dw, t.x1) + 6, t.y1 + 6) !== 'land') continue;
-      used.add(j); got = r;
-    }
-    if (got) hts.push({ x: cx + X0, y: cy + Y0, v: got.v, kind: 0 });
-  }
-  // số trong ngoặc: độ cao cả hòn (đặt sau vào chỗ cao nhất của hòn gần nhất)
-  for (let j = 0; j < tb.length; j++) {
-    const t = tb[j]; if (used.has(j) || accepted.has(j) || t.g.length < 2 || t.y1 - t.y0 < 14 * k) continue;
-    const cx = (t.x0 + t.x1) / 2, cy = (t.y0 + t.y1) / 2; if (!inCore(cx, cy)) continue;
-    const r = readUpright(t, lab, dk, w, h, true); if (r) hts.push({ x: cx + X0, y: cy + Y0, v: r.v, kind: 1 });
-  }
+  // ---- độ cao: số đứng có chấm đỉnh / số trong ngoặc (heights.js)
+  const hts = readHeights({ dk, ink, cls, line, w, h }, k, classifyUpright, inCore).map((q) => Object.assign({}, q, { x: q.x + X0, y: q.y + Y0 }));
   return { snd: out, hts };
 }
 

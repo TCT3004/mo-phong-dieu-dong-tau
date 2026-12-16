@@ -36,7 +36,8 @@ export function dmState(r) {
   if (d.st === 'run' && q < 0) return 'Đọc dở (app tắt giữa chừng) — sẽ đọc lại';
   if (d.st === 'run') return 'Đang đọc độ sâu… ' + Math.round((d.f || 0) * 100) + '%' + (d.s ? ' — ' + d.s : '');
   if (d.st === 'err') return 'Lỗi đọc độ sâu: ' + d.err;
-  return 'Đã đọc ' + d.n.toLocaleString('vi-VN') + ' số đo sâu' + (d.sus ? ' (' + d.sus + ' nghi)' : '') + ' · ' + d.nh + ' độ cao' + (d.interval ? ' · bình độ ' + d.interval + ' m' : '');
+  const sh = d.sush || 0, ss = (d.sus || 0) - sh;
+  return 'Đã đọc ' + d.n.toLocaleString('vi-VN') + ' số đo sâu' + (ss ? ' (' + ss + ' nghi)' : '') + ' · ' + d.nh + ' độ cao' + (sh ? ' (' + sh + ' nghi)' : '') + (d.interval ? ' · bình độ ' + d.interval + ' m' : '');
 }
 
 // ---------- thẻ của tờ đang xem ----------
@@ -54,10 +55,10 @@ export function depthCard(r, tool) {
   else if (run) h += `<div class="muted">Đang đọc… ${Math.round((d.f || 0) * 100)}% — ${esc(d.s || '')}</div><div class="bar" style="height:6px;background:#22303A;border-radius:3px;margin-top:6px"><div style="height:6px;width:${Math.round((d.f || 0) * 100)}%;background:#29B6F6;border-radius:3px"></div></div>`;
   else if (d.st === 'err') h += `<div class="note bad">Lỗi: ${esc(d.err || '')}</div><button class="btn sm" id="dmRead" style="margin-top:8px;width:100%">Đọc lại</button>`;
   else {
-    h += `<div class="kv"><span>Số đo sâu</span><b>${d.n.toLocaleString('vi-VN')}</b></div><div class="kv"><span>Nghi đọc sai (chưa dùng)</span><b${d.sus ? ' style="color:#FFD600"' : ''}>${d.sus || 0}</b></div><div class="kv"><span>Độ cao (đỉnh / hòn)</span><b>${d.nh}</b></div>`;
+    h += `<div class="kv"><span>Số đo sâu</span><b>${d.n.toLocaleString('vi-VN')}</b></div><div class="kv"><span>Nghi đọc sai (chưa dùng)</span><b${d.sus ? ' style="color:#FFD600"' : ''}>${d.sus || 0}${d.sush ? ' (độ cao ' + d.sush + ')' : ''}</b></div><div class="kv"><span>Độ cao (đỉnh / hòn)</span><b>${d.nh}</b></div>`;
     if (d.alg >= 4) h += `<div class="kv"><span>Đường đẳng sâu dùng được</span><b>${d.iso || 0}</b></div>`;
     h += `<div class="kv"><span>Khoảng cao đường bình độ</span><b>${d.interval ? d.interval + ' m' : '—'}</b></div><div class="kv"><span>Mép bờ cao hơn số 0 hải đồ</span><b>${fnum(d.hc)} m</b></div>${d.interval ? '' : '<div class="muted">Không đọc được đường bình độ: núi dựng theo hình đảo và số độ cao.</div>'}`;
-    h += `<div class="muted" style="margin-top:6px">${tool === 'depth' ? 'Điểm đỏ: số app đọc · vòng vàng nhấp nháy: nghi sai (chưa dùng, đi lần lượt bằng «Sau ›» ở thẻ trên) · xanh dương: số bạn sửa / thêm · xanh lá: độ cao. Bấm chỗ trống để thêm số đo sâu, Shift + bấm để thêm độ cao, chuột phải vào điểm để xóa.' : 'Chọn công cụ «Độ sâu đọc được» để xem và sửa từng điểm.'}</div>`;
+    h += `<div class="muted" style="margin-top:6px">${tool === 'depth' ? 'Điểm đỏ: số app đọc · vòng vàng nhấp nháy: nghi sai (chưa dùng, đi lần lượt bằng «Sau ›» ở thẻ trên) · xanh dương: số bạn sửa / thêm · tam giác xanh lá: độ cao. Bấm chỗ trống để thêm số đo sâu, Shift + bấm để thêm độ cao, chuột phải vào điểm để xóa.' : 'Chọn công cụ «Độ sâu đọc được» để xem và sửa từng điểm.'}</div>`;
     if (tool !== 'depth' && d.sus) h += `<button class="btn pri sm" id="dmSusGo" style="margin-top:8px;width:100%">Sửa ${d.sus} điểm nghi sai</button>`;
     h += `<button class="btn sm" id="dmRead" style="margin-top:8px;width:100%">Đọc lại cả tờ</button>`;
   }
@@ -78,28 +79,31 @@ export function initDepthCard(r) {
 export function pointCard() {
   if (!selPt) return '';
   const m = cache.get(selPt.r.id), p = m && m[selPt.k][selPt.i]; if (!p) return '';
-  if (selPt.k === 'hts') return `<section class="card"><h2>Đang chọn: độ cao</h2>${fldN('dpV', 'Độ cao', 'm', p.v)}<div class="muted" style="margin-top:4px">${p.kind ? 'Số trong ngoặc: độ cao cả hòn (đặt ở chỗ cao nhất của hòn gần nhất).' : 'Chấm cạnh số: vị trí đỉnh núi.'}${p.user ? ' Bạn đã sửa / thêm.' : ''}</div><button class="btn warn sm" id="dpDel" style="margin-top:8px">Xóa độ cao</button></section>`;
+  if (selPt.k === 'hts') return `<section class="card"><h2>Đang chọn: độ cao</h2>${fldN('dpV', 'Độ cao', 'm', p.v)}<div class="muted" style="margin-top:4px">${p.kind ? 'Số trong ngoặc: độ cao cả hòn (đặt ở chỗ cao nhất của hòn gần nhất).' : 'Chấm cạnh số: vị trí đỉnh núi.'}${p.user ? ' Bạn đã sửa / thêm.' : p.sus ? ' <b style="color:#FFD600">Nghi đọc sai</b> — ' + (WHY[p.why] || 'lệch so với hải đồ') + ', chưa dùng để dựng núi.' : ''}</div><div class="flex" style="gap:6px;margin-top:8px">${p.sus ? '<button class="btn sm pri" id="dpUse">Dùng điểm này</button>' : ''}<button class="btn warn sm" id="dpDel">Xóa độ cao</button></div></section>`;
   const st = p.user ? 'bạn đã sửa / thêm' : p.sus ? 'nghi đọc sai — lệch hẳn các số xung quanh, chưa dùng để dựng mặt đáy' : 'app đọc tự động';
   return `<section class="card"><h2>Đang chọn: số đo sâu</h2>${fldN('dpV', p.dry ? 'Độ cao bãi cạn' : 'Độ sâu', 'm', p.v)}<label style="margin-top:6px;display:flex;gap:8px;align-items:center"><input type="checkbox" id="dpDry" ${p.dry ? 'checked' : ''} style="width:17px;height:17px"> Độ cao bãi cạn (số gạch chân, khô khi nước ròng)</label><div class="muted" style="margin-top:4px">${st}</div><div class="flex" style="gap:6px;margin-top:8px">${p.sus ? '<button class="btn sm pri" id="dpUse">Dùng điểm này</button>' : ''}<button class="btn warn sm" id="dpDel">Xóa điểm</button></div></section>`;
 }
+// lý do nghi một số độ cao đọc sai (đặt ở bước đọc chữ hoặc bước dựng núi)
+const WHY = { 'mờ': 'chữ số nhòe hoặc khác mẫu chữ', 'giống số năm': 'giống số năm in trong khung tên', 'xa đất': 'nằm xa đất, không thấy hòn nào gần', 'thấp hơn bình độ': 'thấp hơn nhiều so với số đường bình độ bao quanh (có thể đọc thiếu chữ số)', 'quá cao so với hòn': 'cao quá so với cỡ hòn', 'cao bất thường': 'cao bất thường so với cả tờ' };
 const fldN = (id, lb, unit, v) => `<div class="fld"><label for="${id}">${lb}</label><div class="in"><input id="${id}" value="${fnum(v)}" inputmode="decimal"><span class="u">${unit}</span></div></div>`;
 export function initPointCard() {
   if (!selPt) return; const { r, k, i } = selPt, m = cache.get(r.id); if (!m) return;
   if (performance.now() < focusUntil) { const e = $('#dpV'); if (e) { e.focus(); e.select(); } }
-  const v = $('#dpV'); if (v) v.onchange = () => { const x = parseFloat(v.value.replace(',', '.')); if (!isFinite(x) || x < 0) return; m[k][i].v = x; m[k][i].user = true; delete m[k][i].sus; edited(r, k, m); };
+  const v = $('#dpV'); if (v) v.onchange = () => { const x = parseFloat(v.value.replace(',', '.')); if (!isFinite(x) || x < 0) return; m[k][i].v = x; m[k][i].user = true; delete m[k][i].sus; delete m[k][i].why; edited(r, k, m); };
   const dr = $('#dpDry'); if (dr) dr.onchange = () => { m.snd[i].dry = dr.checked; m.snd[i].user = true; delete m.snd[i].sus; edited(r, 'snd', m); };
-  const u = $('#dpUse'); if (u) u.onclick = () => { delete m.snd[i].sus; m.snd[i].user = true; edited(r, 'snd', m); };
+  const u = $('#dpUse'); if (u) u.onclick = () => { delete m[k][i].sus; delete m[k][i].why; m[k][i].user = true; edited(r, k, m); };
   const d = $('#dpDel'); if (d) d.onclick = () => removePt(selPt);
 }
 function removePt(p) {
   const m = cache.get(p.r.id); if (!m) return; const q = m[p.k][p.i];
-  if (q && p.k === 'snd') navFrom = { r: p.r, key: susKey(p.r, q) }; // «Sau ›» đi tiếp từ chỗ điểm vừa xóa
+  if (q) navFrom = { r: p.r, key: susKey(p.r, q) }; // «Sau ›» đi tiếp từ chỗ điểm vừa xóa
   m[p.k].splice(p.i, 1); if (selPt && selPt.r === p.r && selPt.k === p.k) selPt = null; edited(p.r, p.k, m);
 }
 // lưu chỗ sửa và hẹn dựng lại (số đo sâu: chỉ dựng lại mặt nước, nhanh; độ cao: dựng lại cả núi)
 function edited(r, k, m0) {
   const m = m0 || cache.get(r.id); if (!m) return; cache.set(r.id, m);
-  r.dm = Object.assign({}, r.dm, { n: m.snd.length, sus: m.snd.filter((s) => s.sus).length, nh: m.hts.length });
+  const sush = m.hts.filter((s) => s.sus).length;
+  r.dm = Object.assign({}, r.dm, { n: m.snd.length, sus: m.snd.filter((s) => s.sus).length + sush, sush, nh: m.hts.length });
   CS.catalog.putDLite(r.id, m).then(() => CS.catalog.save(r));
   const q = pending.get(r.id) || { water: false, full: false, t: 0 }; if (k === 'hts') q.full = true; else q.water = true;
   clearTimeout(q.t); q.t = setTimeout(() => { pending.delete(r.id); const mm = cache.get(r.id) || m;
@@ -130,10 +134,10 @@ function ptsInView(v) {
     if (!all && !r.dm.sus && !(selPt && selPt.r === r)) continue;
     const m = modelOf(r); if (!m) continue;
     for (const k of ['snd', 'hts']) m[k].forEach((p, i) => {
-      if (!all && !(k === 'snd' && p.sus) && !isSel(r, k, i)) return;
+      if (!all && !p.sus && !isSel(r, k, i)) return;
       const M = r.xf.pxToMerc(p.x, p.y), W = CS.frame.mercToWorld(M[0], M[1]), s = v.m2s(W[0], W[1]);
       if (s[0] < -30 || s[1] < -30 || s[0] > w + 30 || s[1] > h + 30) return;
-      out.push({ r, k, i, p, s, sus: k === 'snd' && !!p.sus });
+      out.push({ r, k, i, p, s, sus: !!p.sus });
     });
   }
   return out;
@@ -151,7 +155,9 @@ export function drawDepthPts(v, g) {
       nSus++;
       g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,.6)'; g.beginPath(); g.arc(s[0], s[1], R, 0, 7); g.stroke();
       g.lineWidth = 3.5; g.strokeStyle = '#FFD600'; g.beginPath(); g.arc(s[0], s[1], R, 0, 7); g.stroke();
-      g.fillStyle = '#FFD600'; g.strokeStyle = '#000'; g.lineWidth = 1.5; g.beginPath(); g.arc(s[0], s[1], 3, 0, 7); g.fill(); g.stroke();
+      g.fillStyle = '#FFD600'; g.strokeStyle = '#000'; g.lineWidth = 1.5; g.beginPath();
+      if (k === 'hts') { g.moveTo(s[0], s[1] - 5); g.lineTo(s[0] + 4.5, s[1] + 3.5); g.lineTo(s[0] - 4.5, s[1] + 3.5); g.closePath(); } else g.arc(s[0], s[1], 3, 0, 7); // độ cao: tam giác
+      g.fill(); g.stroke();
     } else {
       g.fillStyle = col; g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath();
       if (k === 'hts') { g.moveTo(s[0], s[1] - 5); g.lineTo(s[0] + 4.5, s[1] + 3.5); g.lineTo(s[0] - 4.5, s[1] + 3.5); g.closePath(); } else g.arc(s[0], s[1], 3, 0, 7);
@@ -159,7 +165,7 @@ export function drawDepthPts(v, g) {
     }
     if (sel) { g.strokeStyle = '#00E5FF'; g.lineWidth = 2.5; g.setLineDash([5, 3]); g.beginPath(); g.arc(s[0], s[1], sus ? R + 7 : 10, 0, 7); g.stroke(); g.setLineDash([]); }
     if (sus) { // số app đọc luôn hiện cạnh vòng, chữ vàng trên nền tối
-      g.font = 'bold 13px Segoe UI'; const t = fnum(p.v), tw = g.measureText(t).width, x = s[0] + R + 6, y = s[1] - 9;
+      g.font = 'bold 13px Segoe UI'; const t = (k === 'hts' ? '▲ ' : '') + fnum(p.v), tw = g.measureText(t).width, x = s[0] + R + 6, y = s[1] - 9;
       g.fillStyle = 'rgba(20,16,0,.88)'; g.fillRect(x - 3, y - 1, tw + 6, 17); g.fillStyle = '#FFD600'; g.fillText(t, x, y + 12);
       if (p.dry) { g.strokeStyle = '#FFD600'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(x, y + 14.5); g.lineTo(x + tw, y + 14.5); g.stroke(); }
     } else if (txt || sel) {
@@ -180,10 +186,12 @@ export function ptAt(v, sp) {
 // ---------- đi lần lượt qua các điểm nghi sai ----------
 // thứ tự quét: chia tờ thành dải ngang, dải chẵn đi trái → phải, dải lẻ phải → trái (kiểu luống cày) để hai điểm liền nhau ở gần nhau
 const susKey = (r, p) => { const b = Math.floor(p.y / Math.max(200, r.H / 12)); return b * 1e6 + (b % 2 ? r.W - p.x : p.x); };
+// số đo sâu và độ cao nghi sai chung một lượt đi (k = 'snd' | 'hts')
+const kOrd = (k) => (k === 'hts' ? 1 : 0), cmpQ = (a, b) => a.key - b.key || kOrd(a.k) - kOrd(b.k) || a.i - b.i;
 function susList(r) {
   const m = modelOf(r); if (!m) return null; const L = [];
-  m.snd.forEach((p, i) => { if (p.sus && !p.del) L.push({ i, key: susKey(r, p) }); });
-  return L.sort((a, b) => a.key - b.key || a.i - b.i);
+  for (const k of ['snd', 'hts']) m[k].forEach((p, i) => { if (p.sus && !p.del) L.push({ k, i, key: susKey(r, p) }); });
+  return L.sort(cmpQ);
 }
 // tờ để đi qua: tờ của điểm đang chọn → tờ đang xem → tờ chi tiết nhất trong khung nhìn còn điểm nghi sai
 function susChart(v) {
@@ -200,11 +208,11 @@ export function susCard(v) {
   const L = susList(r);
   if (!L) return `<section class="card"><h2>Điểm nghi đọc sai · ${esc(r.name)}</h2><div class="muted">Đang nạp các điểm…</div></section>`;
   if (!L.length) return `<section class="card"><h2>Điểm nghi đọc sai · ${esc(r.name)}</h2><div class="muted">Không còn điểm nghi sai trên tờ này.</div>${onlyBox()}</section>`;
-  const cur = selPt && selPt.r === r && selPt.k === 'snd' ? L.findIndex((q) => q.i === selPt.i) : -1;
+  const cur = selPt && selPt.r === r ? L.findIndex((q) => q.k === selPt.k && q.i === selPt.i) : -1;
   return `<section class="card" style="border-color:#8A7400"><h2>Điểm nghi đọc sai · ${esc(r.name)}</h2>
     <div class="kv"><span>${cur >= 0 ? 'Đang xem điểm' : 'Còn phải xem'}</span><b style="color:#FFD600">${cur >= 0 ? (cur + 1) + ' / ' + L.length : L.length + ' điểm'}</b></div>
     <div class="flex" style="gap:6px;margin-top:8px"><button class="btn sm" id="susPrev" style="flex:1">‹ Trước</button><button class="btn pri sm" id="susNext" style="flex:1">Sau ›</button></div>
-    <div class="muted" style="margin-top:6px">«Sau ›» đưa hải đồ tới điểm kế tiếp (vòng vàng). So với số in trên hải đồ: app đọc đúng thì bấm «Dùng điểm này», sai thì gõ số đúng vào ô Độ sâu rồi Enter, không phải số độ sâu (chữ, nét vẽ, số độ cao) thì «Xóa điểm».</div>${onlyBox()}</section>`;
+    <div class="muted" style="margin-top:6px">«Sau ›» đưa hải đồ tới điểm kế tiếp (vòng vàng). So với số in trên hải đồ: app đọc đúng thì bấm «Dùng điểm này», sai thì gõ số đúng vào ô Độ sâu / Độ cao rồi Enter, không phải số thật (chữ, nét vẽ, số năm…) thì «Xóa». Độ cao là tam giác xanh lá trong vòng vàng.</div>${onlyBox()}</section>`;
 }
 export function initSusCard(v, done) {
   const o = $('#susOnly'); if (o) o.onchange = () => { onlySus = o.checked; done(); };
@@ -215,19 +223,19 @@ export function initSusCard(v, done) {
 // nhảy tới điểm nghi sai kế tiếp (dir 1) / trước đó (dir −1); chưa chọn điểm nào thì tới điểm gần tâm khung nhìn nhất
 export function susJump(v, dir) {
   const r = susChart(v), L = r && susList(r), m = r && cache.get(r.id); if (!L || !L.length || !m) return false;
-  const sp = selPt && selPt.r === r && selPt.k === 'snd' && m.snd[selPt.i], nf = !sp && navFrom && navFrom.r === r ? navFrom : null; let j;
+  const sp = selPt && selPt.r === r && m[selPt.k][selPt.i], nf = !sp && navFrom && navFrom.r === r ? navFrom : null; let j;
   navFrom = null;
   if (sp || nf) {
-    const k0 = sp ? susKey(r, sp) : nf.key, i0 = sp ? selPt.i : -1, after = (q) => q.key > k0 || (q.key === k0 && q.i > i0), before = (q) => q.key < k0 || (q.key === k0 && q.i < i0);
-    if (dir > 0) { j = L.findIndex(after); if (j < 0) j = 0; } else { j = L.length - 1; while (j >= 0 && !before(L[j])) j--; if (j < 0) j = L.length - 1; }
+    const q0 = sp ? { key: susKey(r, sp), k: selPt.k, i: selPt.i } : { key: nf.key, k: 'snd', i: -1 };
+    if (dir > 0) { j = L.findIndex((q) => cmpQ(q, q0) > 0); if (j < 0) j = 0; } else { j = L.length - 1; while (j >= 0 && cmpQ(L[j], q0) >= 0) j--; if (j < 0) j = L.length - 1; }
   } else {
     const [w, h] = v.size(); let bd = Infinity; j = 0;
-    L.forEach((q, t) => { const p = m.snd[q.i], M = r.xf.pxToMerc(p.x, p.y), W = CS.frame.mercToWorld(M[0], M[1]), s = v.m2s(W[0], W[1]), d = Math.hypot(s[0] - w / 2, s[1] - h / 2); if (d < bd) { bd = d; j = t; } });
+    L.forEach((q, t) => { const p = m[q.k][q.i], M = r.xf.pxToMerc(p.x, p.y), W = CS.frame.mercToWorld(M[0], M[1]), s = v.m2s(W[0], W[1]), d = Math.hypot(s[0] - w / 2, s[1] - h / 2); if (d < bd) { bd = d; j = t; } });
   }
-  const i = L[j].i, p = m.snd[i], M = r.xf.pxToMerc(p.x, p.y), W = CS.frame.mercToWorld(M[0], M[1]);
+  const { k, i } = L[j], p = m[k][i], M = r.xf.pxToMerc(p.x, p.y), W = CS.frame.mercToWorld(M[0], M[1]);
   v.centerM(W[0], W[1]);
   const want = (r.pxM || 4) * 0.8; if (v.mPerPx() > want) v.setMpp(want); // phóng vừa đủ đọc số in trên hải đồ; đang phóng to hơn thì giữ
-  selPt = { r, k: 'snd', i }; focusUntil = performance.now() + 1500; v.dirty = true;
+  selPt = { r, k, i }; focusUntil = performance.now() + 1500; v.dirty = true;
   return true;
 }
 // bấm bằng công cụ «Độ sâu đọc được»: chọn điểm / thêm điểm

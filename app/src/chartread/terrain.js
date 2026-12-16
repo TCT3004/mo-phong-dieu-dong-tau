@@ -49,6 +49,8 @@ export function halfMasks(idx, W, H, P, k) {
 // ---------- 2. độ cao đất ----------
 // hts: [{ x, y (điểm ảnh tờ), v, kind 0 chấm / 1 ngoặc }]; mpp: m / điểm ảnh tờ; hc: độ cao mép bờ (m trên số 0 hải đồ)
 // → { E (Float32, nửa độ phân giải, chỉ có nghĩa trên đất), land (Uint8), interval, levels, spots }
+// lý do nghi sai do bước dựng núi đặt (tính lại mỗi lần dựng)
+const MODEL_WHY = ['xa đất', 'thấp hơn bình độ', 'quá cao so với hòn', 'cao bất thường'];
 export function landElevation(M, hts, mpp, hc, k, log0 = () => {}) {
   const t0 = Date.now(), log = (s) => log0(s + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
   const { W2, H2, cls2, or2, thick2, thin2, white2 } = M, n2 = W2 * H2, m2 = mpp * S;
@@ -124,25 +126,33 @@ export function landElevation(M, hts, mpp, hc, k, log0 = () => {}) {
     if (!tree) tree = edt(land, W2, H2, true);
     if (xi < 0 || yi < 0 || xi >= W2 || yi >= H2) return -1;
     const i = yi * W2 + xi; return tree.D[i] <= maxD ? tree.I[i] : -1; }; })();
+  // độ cao nghi sai: lý do từ bước dựng núi tính lại mỗi lần (lý do từ bước đọc chữ — «mờ» — giữ nguyên); điểm người dùng sửa không bao giờ nghi
+  for (const h of hts) if (!h.user && h.sus && MODEL_WHY.includes(h.why)) { delete h.sus; delete h.why; }
+  const flag = (h, why) => { if (!h.user && !h.sus) { h.sus = true; h.why = why; } };
+  // cao bất thường so với cả tờ (số năm, tỷ lệ trong khung tên đọc nhầm): > 3 lần mức 90 % và > 300 m
+  { const vs = hts.filter((h) => !h.sus).map((h) => h.v).sort((a, b) => a - b), p90 = vs.length ? vs[Math.floor(vs.length * 0.9)] : 0;
+    for (const h of hts) if (h.v > Math.max(300, 3 * p90)) flag(h, 'cao bất thường'); }
   const spots = [];
   for (const h of hts) {
-    const i = nearLand(h.x / S, h.y / S, (h.kind ? 400 : 60) / m2); if (i < 0) continue;
-    spots.push({ i, v: h.v, kind: h.kind });
+    const i = nearLand(h.x / S, h.y / S, (h.kind ? 400 : 60) / m2); if (i < 0) { flag(h, 'xa đất'); continue; }
+    spots.push({ i, v: h.v, kind: h.kind, h });
   }
   // khoảng cao đều: k·I ≤ v < (k+1)·I (cho lệch ½ khoảng), chọn khoảng khớp nhiều điểm nhất
   let I = 0, fit = 0, cons = [];
-  for (const s of spots) { if (s.kind) continue; const x = s.i % W2, y = (s.i / W2) | 0; let kk = -1;
+  for (const s of spots) { if (s.kind || s.h.sus) continue; const x = s.i % W2, y = (s.i / W2) | 0; let kk = -1;
     for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= W2 || yy >= H2) continue; const l = L[yy * W2 + xx]; if (l && lev[l] < 1 << 29 && lev[l] > kk) kk = lev[l]; }
-    if (kk >= 0) cons.push([s.v, kk]); }
+    if (kk >= 0) cons.push([s.v, kk, s]); }
   if (maxk > 0 && cons.length) for (const c of [5, 10, 20, 25, 40, 50, 100]) {
     const ok = cons.filter(([v, kk]) => kk * c - c * 0.5 <= v - hc && v - hc < (kk + 1) * c + c * 0.5).length;
     if (ok > fit || (ok === fit && c > I)) { fit = ok; I = c; }
   }
   if (cons.length && fit < Math.max(2, cons.length * 0.4)) I = 0; // đếm bậc không tin được → bỏ đường bình độ
+  // chấm độ cao thấp hẳn so với số đường bình độ bao quanh nó (đếm bậc hay thiếu nên chỉ xét chiều thấp, nới rộng, và chỉ khi khoảng cao đều khớp ≥ 60 % điểm) → nghi đọc thiếu chữ số
+  if (I && fit >= 0.6 * cons.length) for (const [v, kk, s] of cons) if (kk >= 2 && v - hc < 0.5 * (kk - 1) * I) flag(s.h, 'thấp hơn bình độ'); // chỉ khi đếm bậc đáng tin
   log('khoảng cao đều ' + (I || '—') + ' m, khớp ' + fit + '/' + cons.length + ' điểm độ cao, bậc cao nhất ' + maxk);
   const E = new Float32Array(n2).fill(NaN);
   const spotIn = new Map();
-  for (const s of spots) { const x = s.i % W2, y = (s.i / W2) | 0, cnts = new Map();
+  for (const s of spots) { if (s.h.sus) continue; const x = s.i % W2, y = (s.i / W2) | 0, cnts = new Map();
     for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= W2 || yy >= H2) continue; const l = L[yy * W2 + xx]; if (l) cnts.set(l, (cnts.get(l) || 0) + 1); }
     let best = 0, bc = 0; for (const [l, c] of cnts) if (c > bc) { bc = c; best = l; } if (best && !s.kind) { if (!spotIn.has(best)) spotIn.set(best, []); spotIn.get(best).push(s.v); } }
   if (I) {
@@ -188,7 +198,7 @@ export function landElevation(M, hts, mpp, hc, k, log0 = () => {}) {
   // (xa mọi điểm thì về 1), nhân vào (E − hc) → giữ dáng sườn theo đường bình độ, độ cao khớp số trên hải đồ, mép bờ giữ nguyên
   if (I) {
     const byC = new Map(), R0 = 1500 / m2;
-    for (const s of spots) { if (s.kind) continue; const c = comp[s.i]; if (!c || !hasC[c] || isNaN(E[s.i]) || E[s.i] < hc + 1) continue;
+    for (const s of spots) { if (s.kind || s.h.sus) continue; const c = comp[s.i]; if (!c || !hasC[c] || isNaN(E[s.i]) || E[s.i] < hc + 1) continue;
       const f = Math.max(0.5, Math.min(3, (s.v - hc) / (E[s.i] - hc))); if (!byC.has(c)) byC.set(c, []); byC.get(c).push([s.i % W2, (s.i / W2) | 0, f]); }
     // tính trên lưới thưa (bước 4) rồi nội suy song tuyến — trường tỷ lệ rất mượt
     const G = 4, gw = Math.ceil(W2 / G) + 1, gh = Math.ceil(H2 / G) + 1, F = new Float32Array(gw * gh).fill(1), arrs = new Map();
@@ -207,16 +217,22 @@ export function landElevation(M, hts, mpp, hc, k, log0 = () => {}) {
       E[i] = hc + (E[i] - hc) * f; }
     log('hiệu chỉnh theo ' + [...byC.values()].reduce((a, b) => a + b.length, 0) + ' điểm độ cao');
   }
-  // đảo không có đường bình độ: vòm theo hình đảo (khoảng cách tới bờ, làm tròn sống) + số độ cao (chấm / ngoặc)
+  // đảo không có đường bình độ: đỉnh đặt đúng chấm độ cao (nhiều chấm nhiều đỉnh); số trong ngoặc = độ cao cả hòn, đỉnh ở chỗ xa bờ nhất;
+  // sườn từ mép bờ lên đỉnh theo tỷ lệ khoảng cách tới bờ / (tới bờ + tới đỉnh); không có số thì vòm thấp theo cỡ hòn
   { const D = new Float32Array(n2); for (let i = 0; i < n2; i++) D[i] = land[i] ? dco[i] * m2 : 0;
     const Db = maskedBlur(D, land, W2, H2, 6); const u = new Float32Array(n2); for (let i = 0; i < n2; i++) u[i] = land[i] ? Math.min(D[i], Db[i]) : 0;
-    const umax = new Float32Array(nc), hmax = new Float32Array(nc).fill(NaN);
-    for (let i = 0; i < n2; i++) if (land[i] && u[i] > umax[comp[i]]) umax[comp[i]] = u[i];
-    for (const s of spots) { const c = comp[s.i]; if (!c) continue; hmax[c] = isNaN(hmax[c]) ? s.v : Math.max(hmax[c], s.v); }
+    const umax = new Float32Array(nc), uarg = new Int32Array(nc).fill(-1);
+    for (let i = 0; i < n2; i++) if (land[i] && u[i] > umax[comp[i]]) { umax[comp[i]] = u[i]; uarg[comp[i]] = i; }
+    const peaks = new Map(); // đảo → [[x, y, H]]
+    for (const s of spots) { const c = comp[s.i]; if (!c || hasC[c] || s.h.sus) continue;
+      if (s.v - hc > Math.max(30, 3 * umax[c])) { flag(s.h, 'quá cao so với hòn'); continue; }   // cao vô lý so với bề ngang hòn
+      const at = s.kind ? uarg[c] : s.i; if (at < 0) continue; if (!peaks.has(c)) peaks.set(c, []); peaks.get(c).push([at % W2, (at / W2) | 0, Math.max(hc + 1, s.v)]); }
     for (let i = 0; i < n2; i++) {
-      if (!land[i] || hasC[comp[i]]) continue; const c = comp[i];
-      const H = isNaN(hmax[c]) ? hc + Math.min(80, 0.6 * umax[c]) : Math.max(hc + 1, hmax[c]);
-      E[i] = hc + (H - hc) * Math.pow(u[i] / Math.max(umax[c], 1e-3), 0.85);
+      if (!land[i] || hasC[comp[i]]) continue; const c = comp[i], P = peaks.get(c);
+      if (!P) { const H = hc + Math.min(80, 0.6 * umax[c]); E[i] = hc + (H - hc) * Math.pow(u[i] / Math.max(umax[c], 1e-3), 0.85); continue; }
+      const x = i % W2, y = (i / W2) | 0; let e = hc;
+      for (const [px, py, H] of P) { const dp = Math.hypot(x - px, y - py) * m2, f = u[i] / Math.max(u[i] + dp, 1e-3); e = Math.max(e, hc + (H - hc) * Math.pow(f, 0.85)); }
+      E[i] = e;
     } }
   // làm mượt sườn (bỏ bậc thang ở đường bình độ) nhưng giữ mép bờ; dải sát bờ dốc đều từ hc
   for (let i = 0; i < n2; i++) if (!land[i]) E[i] = 0;

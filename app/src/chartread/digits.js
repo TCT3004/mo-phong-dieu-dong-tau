@@ -1,5 +1,5 @@
 // Nhận dạng chữ số trên hải đồ raster: nắn chữ nghiêng, đặc trưng 24×24 mờ chuẩn hóa, so với tâm cụm mẫu (kNN có trọng số).
-// Số đo sâu: chữ nghiêng (mẫu ITALIC, có lớp «x» = không phải chữ số). Độ cao: chữ đứng (mẫu UPRIGHT + số lỗ kín).
+// Số đo sâu: chữ nghiêng (mẫu ITALIC, có lớp «x» = không phải chữ số). Độ cao: chữ đứng (mẫu UPRIGHT, có ngoặc và lớp «x»).
 import { ITALIC, UPRIGHT, SLANT } from './digit_tpl.js';
 
 export const INK = 110;           // độ đậm (255 − độ sáng) coi là mực
@@ -104,25 +104,8 @@ export function classifyItalic(img, w, h) {
   const f = feature(img, w, h); if (!f) return { c: 'x', conf: 0, sim: 0, h: 0 };
   const r = knn(TPL.it, f, 0.5, 5); r.h = f.ch; r.asp = f.asp; return r;
 }
-// số lỗ kín (đóng nét chỗ hở 1 điểm ảnh) và vị trí theo chiều cao 0..1
-export function holes(img, w, h) {
-  const W = w + 4, H = h + 4, b = new Uint8Array(W * H);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (img[y * w + x] > INK) b[(y + 2) * W + x + 2] = 1;
-  const seen = new Uint8Array(W * H), out = [], st = [];
-  for (let s0 = 0; s0 < W * H; s0++) {
-    if (b[s0] || seen[s0]) continue;
-    let edge = false, area = 0, sy = 0; st.push(s0); seen[s0] = 1;
-    while (st.length) { const i = st.pop(), x = i % W, y = (i / W) | 0; area++; sy += y; if (x === 0 || y === 0 || x === W - 1 || y === H - 1) edge = true;
-      for (const j of [i - 1, i + 1, i - W, i + W]) if (j >= 0 && j < W * H && !b[j] && !seen[j] && !(Math.abs((j % W) - x) > 1)) { seen[j] = 1; st.push(j); } }
-    if (!edge && area >= 3) out.push((sy / area - 2) / h);
-  }
-  return out.sort((a, b2) => a - b2);
-}
-// chữ số đứng (độ cao) → { c, sim } ; số 1 là thanh hẹp; số lỗ kín giới hạn lớp (8 hai lỗ, 6 lỗ dưới, 9 lỗ trên, 0 / 4 lỗ giữa)
+// chữ đứng (độ cao) → { c: '0'..'9' | '(' | ')' | 'x', conf, sim } — kNN 5 tâm cụm, mẫu gom từ hải đồ thật
 export function classifyUpright(img, w, h) {
-  const f = feature(img, w, h); if (!f) return null;
-  if (f.asp < 0.42) return { c: '1', sim: 0.9 };
-  const hs = holes(img, w, h);
-  const allow = hs.length === 0 ? '12357' : hs.length >= 2 ? '8' : hs[0] < 0.42 ? '98' : hs[0] > 0.58 ? '68' : '04';
-  const r = knn(TPL.up, f, 0.6, 1, allow); return { c: r.c, sim: r.sim };
+  const f = feature(img, w, h); if (!f) return { c: 'x', conf: 0, sim: 0 };
+  return knn(TPL.up, f, 0.6, 5);
 }

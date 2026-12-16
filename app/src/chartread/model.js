@@ -27,16 +27,18 @@ export function readAll(idx, W, H, P, k, onProgress) {
     snd.push(...r.snd); hts.push(...r.hts); done++; if (onProgress) onProgress(done / nb);
   }
   const keep = postFilter(snd, k).map((o) => ({ x: Math.round(o.x * 10) / 10, y: Math.round(o.y * 10) / 10, v: o.v, dry: !!o.dry, sus: !!o.suspect }));
-  return { snd: keep, hts: dedupeHeights(hts, k).map((h) => ({ x: Math.round(h.x), y: Math.round(h.y), v: h.v, kind: h.kind })) };
+  return { snd: keep, hts: dedupeHeights(hts, k).map((h) => Object.assign({ x: Math.round(h.x), y: Math.round(h.y), v: h.v, kind: h.kind }, h.sus ? { sus: true, why: h.why } : {})) };
 }
 
-// opts: { du (dpi in), mpp (m / điểm ảnh tờ), snd?, hts? (có sẵn thì không đọc lại), hc?, onProgress(f, chữ), log }
+// opts: { du (dpi in), mpp (m / điểm ảnh tờ), snd?, hts? (có sẵn thì không đọc lại), userHts? (đọc lại độ cao nhưng giữ các độ cao người dùng sửa / thêm), hc?, onProgress(f, chữ), log }
 export async function buildDepthModel(idx, W, H, pal, opts = {}) {
   const prog = opts.onProgress || (() => {}), log = opts.log || (() => {});
   await loadTemplates();
   const P = paletteInfo(pal), k = (opts.du || 250) / 250;
   let snd = opts.snd, hts = opts.hts;
   if (!snd || !hts) { const r = readAll(idx, W, H, P, k, (f) => prog(f * 0.55, 'Đọc số độ sâu, độ cao')); if (!snd) snd = r.snd; if (!hts) hts = r.hts; }
+  // độ cao người dùng sửa / thêm thay số app đọc ở gần đó (≤ 40 điểm ảnh)
+  if (opts.userHts && opts.userHts.length) { const U = opts.userHts; hts = hts.filter((h) => !U.some((u) => Math.abs(u.x - h.x) < 40 * k && Math.abs(u.y - h.y) < 40 * k)).concat(U); }
   log('số đo sâu ' + snd.length + ', độ cao ' + hts.length);
   const hc = opts.hc || coastHeight(snd);
   prog(0.6, 'Tách đất, bãi, nước');

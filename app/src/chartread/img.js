@@ -5,7 +5,7 @@
 // lớp nền: 0 chưa rõ (chữ, nét, ký hiệu), 1 nước, 2 bãi / rừng ngập (xanh lá), 3 đất (vàng, kể cả đường bình độ cam)
 export function paletteInfo(pal) {
   const n = 256, lum = new Float32Array(n), cls = new Uint8Array(n), core = new Uint8Array(n), soft = new Uint8Array(n),
-    orange = new Uint8Array(n), white = new Uint8Array(n), dark = new Uint8Array(n), land = new Uint8Array(n);
+    orange = new Uint8Array(n), white = new Uint8Array(n), dark = new Uint8Array(n), land = new Uint8Array(n), line = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     const r = pal[i * 3], g = pal[i * 3 + 1], b = pal[i * 3 + 2], L = 0.299 * r + 0.587 * g + 0.114 * b, sat = Math.max(r, g, b) - Math.min(r, g, b);
     lum[i] = L; dark[i] = Math.max(0, Math.min(255, Math.round(255 - L)));
@@ -15,9 +15,10 @@ export function paletteInfo(pal) {
     else if (L > 170 && b < 200 && r > 230) cls[i] = 3;
     land[i] = cls[i] === 3 ? 1 : 0;
     orange[i] = r > 230 && g < 246 && b < 160 && r - b > 80 ? 1 : 0;
+    line[i] = r - g >= 20 && r - b >= 70 && L < 236 ? 1 : 0; // nét cam / nâu (đường bình độ trên đất) và chỗ nét cam lẫn nét đen
     white[i] = r > 250 && g > 250 && b > 250 ? 1 : 0;
   }
-  return { lum, cls, core, soft, orange, white, dark, land, pal };
+  return { lum, cls, core, soft, orange, white, dark, land, line, pal };
 }
 
 // màu nước (tô theo dải độ sâu: thường xanh đậm 0–2 m, xanh nhạt 2–5 m, trắng > 5 m) → số hiệu 1…n theo độ sáng tăng dần

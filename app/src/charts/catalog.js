@@ -155,7 +155,7 @@ class Catalog {
       r.dm = Object.assign({}, r.dm, { st: 'run', f: 0, s: 'Ghép ảnh hải đồ' }); this.emit({ type: 'dm', id: r.id });
       const tiles = await this.level0Tiles(r);
       if (stop) { r.dm = prevDm; this.emit({ type: 'dm', id: r.id }); throw aborted(); }
-      msg = { mode: 'full', tiles, TS, W: r.W, H: r.H, pal: Uint8Array.from(r.palettes.day).buffer, du: r.du || 250, mpp: this.mppOf(r), snd: opt.snd, hts: opt.hts };
+      msg = { mode: 'full', tiles, TS, W: r.W, H: r.H, pal: Uint8Array.from(r.palettes.day).buffer, du: r.du || 250, mpp: this.mppOf(r), snd: opt.snd, hts: opt.hts, userHts: opt.userHts };
     }
     const m = await new Promise((res, rej) => {
       const url = URL.createObjectURL(new Blob([READER_SRC], { type: 'text/javascript' })), w = new Worker(url);
@@ -177,10 +177,12 @@ class Catalog {
     // người dùng sửa thêm trong lúc đang dựng: giữ bản điểm mới nhất, dựng thêm một lượt mặt nước
     let again = false;
     if (msg.mode === 'water' || msg.mode === 'tint' || opt.snd) { const cur = await this.getDLite(r.id); if (cur && cur.snd) { const used = JSON.stringify(msg.model ? msg.model.snd : opt.snd);
-      if (JSON.stringify(cur.snd) !== used) again = true; m.snd = cur.snd; if (msg.mode !== 'full' || JSON.stringify(cur.hts) === JSON.stringify(opt.hts)) m.hts = cur.hts; } }
+      if (JSON.stringify(cur.snd) !== used) again = true; m.snd = cur.snd;
+      // độ cao: dựng mặt nước giữ nguyên bản đang có; dựng cả tờ giữ bản worker trả (có cờ nghi sai tính lại), trừ khi người dùng vừa sửa độ cao trong lúc dựng
+      if (msg.mode !== 'full' || (opt.hts && JSON.stringify(cur.hts) !== JSON.stringify(opt.hts))) m.hts = cur.hts; } }
     await this.putDModel(r.id, m);
     if (again) setTimeout(() => this.readDepth(r, { water: true }, true).catch(() => {}), 0);
-    r.dm = { st: 'ok', alg: m.alg, made: m.made, n: m.snd.filter((s) => !s.del).length, sus: m.snd.filter((s) => s.sus && !s.del).length, nh: m.hts.length, interval: m.interval, hc: m.hc, iso: m.isoOk || 0 };
+    r.dm = { st: 'ok', alg: m.alg, made: m.made, n: m.snd.filter((s) => !s.del).length, sus: m.snd.filter((s) => s.sus && !s.del).length + m.hts.filter((s) => s.sus).length, sush: m.hts.filter((s) => s.sus).length, nh: m.hts.length, interval: m.interval, hc: m.hc, iso: m.isoOk || 0 };
     await this.save(r); this.emit({ type: 'dm', id: r.id }); this.emit({ type: 'dmodel', id: r.id });
     return m;
   }
