@@ -4,7 +4,9 @@
 // 4: đường đẳng sâu dò từ ảnh (`iso`), có giá trị thì góp điểm vào nội suy mặt nước
 // 5: đọc độ cao bằng mẫu chữ đứng gom từ hải đồ thật (chấm đỉnh bốn phía, số trong ngoặc có phần lẻ, số sát tên hòn), độ cao nghi sai,
 //    đỉnh hòn đặt đúng chấm — tờ cũ đọc lại độ cao (giữ số đo sâu và chỗ người dùng sửa) rồi dựng lại cả tờ
-export const ALG = 5;
-export const WATER_ONLY_FROM = 5; // tờ có alg từ số này tới ALG − 1: chỉ dựng lại mặt nước (không cần ảnh)
-export const TINT_FROM = 5;       // tờ có alg từ số này tới WATER_ONLY_FROM − 1: lấy thêm từ ảnh (màu nước, đường đẳng sâu) rồi dựng lại mặt nước
-// tờ có alg nhỏ hơn TINT_FROM: đọc lại độ cao từ ảnh (giữ số đo sâu + độ cao người dùng sửa) rồi dựng lại cả tờ
+// 6: đọc lại số đo sâu — chữ số lẻ nhỏ gần ngang hàng (trước đọc 3₇ thành 37), số dính nhau, số 1 phông lạ, tờ quét nhạt (ngưỡng mực theo tờ),
+//    bỏ đoạn kinh tuyến / đường kẻ mảnh đọc nhầm thành «1»; ký hiệu đá; hòn vách đứng — tờ cũ đọc lại cả tờ, giữ chỗ người dùng sửa / thêm / xóa
+export const ALG = 6;
+export const WATER_ONLY_FROM = 6; // tờ có alg từ số này tới ALG − 1: chỉ dựng lại mặt nước (không cần ảnh)
+export const TINT_FROM = 6;       // tờ có alg từ số này tới WATER_ONLY_FROM − 1: lấy thêm từ ảnh (màu nước, đường đẳng sâu) rồi dựng lại mặt nước
+// tờ có alg nhỏ hơn TINT_FROM: đọc lại cả tờ từ ảnh (giữ số đo sâu / độ cao người dùng sửa, thêm, xóa) rồi dựng lại cả tờ

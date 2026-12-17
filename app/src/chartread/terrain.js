@@ -218,7 +218,8 @@ export function landElevation(M, hts, mpp, hc, k, log0 = () => {}) {
     log('hiệu chỉnh theo ' + [...byC.values()].reduce((a, b) => a + b.length, 0) + ' điểm độ cao');
   }
   // đảo không có đường bình độ: đỉnh đặt đúng chấm độ cao (nhiều chấm nhiều đỉnh); số trong ngoặc = độ cao cả hòn, đỉnh ở chỗ xa bờ nhất;
-  // sườn từ mép bờ lên đỉnh theo tỷ lệ khoảng cách tới bờ / (tới bờ + tới đỉnh); không có số thì vòm thấp theo cỡ hòn
+  // sườn từ mép bờ lên đỉnh theo tỷ lệ khoảng cách tới bờ / (tới bờ + tới đỉnh) mũ 0,85 — hòn cao so với bề ngang thì mũ nhỏ dần tới 0,3
+  // (vách đứng kiểu đá vôi); không có số thì vòm thấp theo cỡ hòn
   { const D = new Float32Array(n2); for (let i = 0; i < n2; i++) D[i] = land[i] ? dco[i] * m2 : 0;
     const Db = maskedBlur(D, land, W2, H2, 6); const u = new Float32Array(n2); for (let i = 0; i < n2; i++) u[i] = land[i] ? Math.min(D[i], Db[i]) : 0;
     const umax = new Float32Array(nc), uarg = new Int32Array(nc).fill(-1);
@@ -231,7 +232,8 @@ export function landElevation(M, hts, mpp, hc, k, log0 = () => {}) {
       if (!land[i] || hasC[comp[i]]) continue; const c = comp[i], P = peaks.get(c);
       if (!P) { const H = hc + Math.min(80, 0.6 * umax[c]); E[i] = hc + (H - hc) * Math.pow(u[i] / Math.max(umax[c], 1e-3), 0.85); continue; }
       const x = i % W2, y = (i / W2) | 0; let e = hc;
-      for (const [px, py, H] of P) { const dp = Math.hypot(x - px, y - py) * m2, f = u[i] / Math.max(u[i] + dp, 1e-3); e = Math.max(e, hc + (H - hc) * Math.pow(f, 0.85)); }
+      // hòn nhỏ mà cao (đá vôi): sườn dốc đứng từ mép nước — số mũ nhỏ dần theo tỷ lệ cao / bề ngang (≥ 1,8 lần thì gần như vách)
+      for (const [px, py, H] of P) { const dp = Math.hypot(x - px, y - py) * m2, f = u[i] / Math.max(u[i] + dp, 1e-3), ex = Math.max(0.3, Math.min(0.85, 0.85 - 0.55 * ((H - hc) / Math.max(umax[c], 1) - 0.8))); e = Math.max(e, hc + (H - hc) * Math.pow(f, ex)); }
       E[i] = e;
     } }
   // làm mượt sườn (bỏ bậc thang ở đường bình độ) nhưng giữ mép bờ; dải sát bờ dốc đều từ hc

@@ -2,8 +2,9 @@
 // Số đo sâu: chữ nghiêng, phần thập phân là chữ số nhỏ thấp hơn (12₆ = 12,6 m), gạch chân = độ cao bãi cạn (âm).
 // Độ cao (chữ đứng: số có chấm, số trong ngoặc): xem heights.js.
 import { label, dilate } from './img.js';
-import { INK, SLANT, deshear, classifyItalic, classifyUpright } from './digits.js';
+import { INK, SLANT, deshear, classifyItalic, classifyItalicDigit, classifyUpright } from './digits.js';
 import { readHeights } from './heights.js';
+import { readRocks } from './rocks.js';
 
 // bit cờ của điểm đo sâu
 export const F_DRY = 1, F_SUSPECT = 2, F_USER = 4, F_EDIT = 8;
@@ -13,7 +14,7 @@ function blockArrays(idx, W, X0, Y0, w, h, P) {
   const dk = new Uint8Array(w * h), core = new Uint8Array(w * h), soft = new Uint8Array(w * h), cls = new Uint8Array(w * h), line = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) { const s = (Y0 + y) * W + X0, o = y * w; for (let x = 0; x < w; x++) { const c = idx[s + x]; dk[o + x] = P.dark[c]; core[o + x] = P.core[c]; soft[o + x] = P.soft[c]; cls[o + x] = P.cls[c]; line[o + x] = P.line[c]; } }
   const g = dilate(core, w, h, 3), ink = new Uint8Array(w * h); for (let i = 0; i < ink.length; i++) ink[i] = soft[i] & g[i];
-  return { dk, ink, cls, line };
+  return { dk, ink, cls, line, soft };
 }
 
 // gom nét thành chữ số (sau khi giãn 1 điểm ảnh), gom chữ số cạnh nhau cùng hàng thành cụm số
@@ -75,6 +76,9 @@ function readSounding(t, lab, dk, w, h, k) {
     for (let y = th - 1; y > Math.max(2, th - 8); y--) if (rc[y] > 0.85 * wt && wt > 10 * k && rc[y - 2] < 0.5 * rc[y]) { dry = true; for (let yy = Math.max(0, y - 1); yy < Math.min(th, y + 2); yy++) for (let x = 0; x < tw; x++) im[yy * tw + x] = 0; break; } }
   const ds = deshear(im, tw, th, SLANT), DW = ds.w, D = ds.d;
   const col = new Int32Array(DW); for (let y = 0; y < th; y++) for (let x = 0; x < DW; x++) if (D[y * DW + x] > INK) col[x]++;
+  // chữ nghiêng thật: nắn nghiêng làm cụm gọn lại (ít cột có mực hơn ảnh gốc); chữ đứng (độ cao, ghi chú) nắn vào thì loe ra
+  let occ0 = 0, occ1 = 0; for (let x = 0; x < tw; x++) { let any = false; for (let y = 0; y < th && !any; y++) any = im[y * tw + x] > INK; if (any) occ0++; } for (let x = 0; x < DW; x++) if (col[x]) occ1++;
+  const slanted = occ1 <= occ0 - Math.max(1, Math.round(0.04 * th));
   const vext = (a, b) => { let r0 = -1, r1 = -1; for (let y = 0; y < th; y++) { let any = false; for (let x = a; x < b; x++) if (D[y * DW + x] > INK) { any = true; break; } if (any) { if (r0 < 0) r0 = y; r1 = y + 1; } } return r0 < 0 ? [0, 0] : [r0, r1]; };
   const sub = (a, b, r0, r1) => { const ww = b - a, hh = r1 - r0, o = new Float32Array(ww * hh); for (let y = 0; y < hh; y++) for (let x = 0; x < ww; x++) o[y * ww + x] = D[(y + r0) * DW + x + a]; return [o, ww, hh]; };
   const runs = []; let s0 = -1; for (let x = 0; x <= DW; x++) { const on = x < DW && col[x] > 0; if (on && s0 < 0) s0 = x; if (!on && s0 >= 0) { runs.push([s0, x]); s0 = -1; } }
@@ -84,10 +88,13 @@ function readSounding(t, lab, dk, w, h, k) {
     while (st.length) {
       const [a2, b2] = st.pop(), [r0, r1] = vext(a2, b2), hh = r1 - r0; if (hh < 5 * k) continue;
       if (hh >= 10 * k && b2 - a2 > 0.78 * hh + 2 * k) {
-        const wc = classifyItalic(...sub(a2, b2, r0, r1));
-        if (!(wc.c === 'x' && wc.conf >= 0.7)) {
-          const lo = a2 + Math.floor(0.3 * hh), hi = b2 - Math.floor(0.3 * hh);
-          if (hi > lo) { let cut = lo; for (let x = lo; x < hi; x++) if (col[x] < col[cut]) cut = x; st.push([a2, cut], [cut, b2]); continue; }
+        const wc = classifyItalic(...sub(a2, b2, r0, r1)), lo = a2 + Math.floor(0.3 * hh), hi = b2 - Math.floor(0.3 * hh);
+        let cut = lo; for (let x = lo; x < hi; x++) if (col[x] < col[cut]) cut = x;
+        if (!(wc.c === 'x' && wc.conf >= 0.7)) { if (hi > lo) { st.push([a2, cut], [cut, b2]); continue; } }
+        else if (slanted && wc.sim < 0.6 && hi > lo && b2 - a2 >= 1.2 * hh) {
+          // cụm lệch hẳn mẫu chữ và rộng cỡ hai chữ số (hai số nghiêng dính nhau, phông lạ): chỉ tách khi hai nửa đều là chữ số rõ
+          const ok = (x0, x1) => { const [q0, q1] = vext(x0, x1); if (q1 - q0 < 0.8 * hh) return false; const c = classifyItalic(...sub(x0, x1, q0, q1)); return c.c !== 'x' && c.conf >= 1 && c.sim >= 0.88; };
+          if (ok(a2, cut) && ok(cut, b2)) { st.push([a2, cut], [cut, b2]); continue; }
         }
       }
       pieces.push([a2, b2, r0, r1]);
@@ -95,13 +102,23 @@ function readSounding(t, lab, dk, w, h, k) {
   }
   pieces.sort((p, q) => p[0] - q[0]);
   if (!pieces.length) return null;
-  let res = pieces.map(([a, b, r0, r1]) => { const c = classifyItalic(...sub(a, b, r0, r1)); return { c: c.c, conf: c.conf, sim: c.sim, a, b, r0, r1 }; });
+  let res = pieces.map(([a, b, r0, r1]) => { const im2 = sub(a, b, r0, r1); let c = classifyItalic(...im2);
+    // số 1 của phông lạ (tờ quét khác bộ mẫu): mảnh hẹp bị xếp «x» nhưng chọn trong các chữ số thì giống số 1 rõ (chỉ khi cụm có ≥ 2 chữ — vạch đứt đứng một mình không thành «1»)
+    if (c.c === 'x' && c.conf <= 0.6 && pieces.length >= 2 && b - a <= 0.6 * (r1 - r0)) {
+      // thân phải thẳng (đã nắn nghiêng): tâm mực từng hàng ở khúc 35–95 % chiều cao lệch nhau ít — «(», «C» cong thì không nhận
+      const [g, gw2, gh2] = im2; let lo2 = Infinity, hi2 = -Infinity;
+      for (let y = Math.floor(gh2 * 0.35); y < Math.floor(gh2 * 0.95); y++) { let n = 0, sx = 0; for (let x = 0; x < gw2; x++) if (g[y * gw2 + x] > INK) { n++; sx += x; } if (n) { lo2 = Math.min(lo2, sx / n); hi2 = Math.max(hi2, sx / n); } }
+      const d = hi2 - lo2 <= Math.max(2, 0.15 * gh2) ? classifyItalicDigit(...im2) : null; if (d && d.c === '1' && d.sim >= 0.85) c = { c: '1', conf: 0.6, sim: d.sim }; }
+    return { c: c.c, conf: c.conf, sim: c.sim, a, b, r0, r1 }; });
   const hm0 = Math.max(...res.map((r) => r.r1 - r.r0));
   while (res.length && res[0].c === 'x' && res[0].r1 - res[0].r0 < 0.75 * hm0) res.shift();
   while (res.length && res[res.length - 1].c === 'x' && res[res.length - 1].r1 - res[res.length - 1].r0 < 0.6 * hm0) res.pop();
   if (!res.length || res.some((r) => r.c === 'x')) return null;
   const hm = Math.max(...res.map((r) => r.r1 - r.r0)), bm = Math.min(...res.filter((r) => r.r1 - r.r0 >= 0.85 * hm).map((r) => r.r1));
-  const main = res.filter((r) => r.r1 <= bm + 0.12 * hm), subs = res.filter((r) => r.r1 > bm + 0.12 * hm);
+  const t0m = Math.min(...res.filter((r) => r.r1 - r.r0 >= 0.85 * hm).map((r) => r.r0));
+  // chữ số lẻ: chân thấp hơn hẳn; hoặc (phông chữ lẻ nhỏ, chân gần ngang hàng) chữ cuối thấp ≤ 0,82 chiều cao và đỉnh thấp hơn ≥ ¼ chiều cao
+  const isSub = (r, i) => r.r1 > bm + 0.12 * hm || (i === res.length - 1 && res.length >= 2 && r.r1 - r.r0 <= 0.82 * hm && r.r0 >= t0m + 0.25 * hm);
+  const main = res.filter((r, i) => !isSub(r, i)), subs = res.filter((r, i) => isSub(r, i));
   if (hm < 13 * k || !main.length || main.length > 3 || subs.length > 1 || (subs.length && subs[0] !== res[res.length - 1])) return null;
   if (Math.min(...res.map((r) => r.conf)) < 0.6 || Math.min(...res.map((r) => r.sim)) < 0.72) return null;
   // nét gạch của đường đứt dính nhau: mọi điểm mực nằm sát một đường thẳng (trừ số 1)
@@ -123,12 +140,26 @@ function readSounding(t, lab, dk, w, h, k) {
 
 // đọc một khối; trả về điểm có tâm nằm trong lõi khối [cx0, cy0, cx1, cy1) (tọa độ ảnh tờ)
 export function readBlock(idx, W, H, P, k, X0, Y0, w, h, core) {
-  const { dk, ink, cls, line } = blockArrays(idx, W, X0, Y0, w, h, P), { T, lab } = tokens(ink, w, h, k);
+  const { dk, ink, cls, line, soft } = blockArrays(idx, W, X0, Y0, w, h, P), { T, lab } = tokens(ink, w, h, k);
   const snd = [];
   const inCore = (x, y) => x + X0 >= core[0] && x + X0 < core[2] && y + Y0 >= core[1] && y + Y0 < core[3];
   const accepted = new Set();
   for (let i = 0; i < T.length; i++) {
     const t = T[i], r = readSounding(t, lab, dk, w, h, k); if (!r) continue;
+    // «1» đứng một mình: nét quá mảnh, hoặc nét thẳng đứng nối dài lên trên và xuống dưới (đoạn kinh tuyến / khung có vạch chia) — không phải số đo sâu
+    // (nét thẳng đứng không nghiêng như chữ — tâm mực hàng trên và hàng dưới lệch ≤ 1,5k — và trong cùng các cột đó có mực ở trên lẫn ở dưới)
+    if (r.txt === '1') {
+      // nét mảnh hơn nét chữ (bề ngang trung bình mỗi hàng < 2k: chữ số 1 thật dày 2,5–4,5 điểm ảnh ở 300 dpi) là đoạn đường kẻ xám
+      { let n = 0, rows = 0; for (let y = t.y0; y < t.y1; y++) { let c = 0; for (let x = Math.max(0, t.x0); x < Math.min(w, t.x1); x++) if (ink[y * w + x]) c++; if (c) { n += c; rows++; } }
+        if (!rows || n / rows < 2 * k) continue; }
+      const mx = (ya, yb) => { let n = 0, sx = 0; for (let y = ya; y < yb; y++) for (let x = Math.max(0, t.x0); x < Math.min(w, t.x1); x++) if (ink[y * w + x]) { n++; sx += x; } return n ? sx / n : NaN; };
+      const hh = t.y1 - t.y0, xt = mx(t.y0, t.y0 + Math.round(hh / 4)), xb = mx(t.y1 - Math.round(hh / 4), t.y1);
+      if (Math.abs(xt - xb) <= 1.5 * k) {
+        const c0 = Math.round(Math.min(xt, xb)) - 1, c1 = Math.round(Math.max(xt, xb)) + 2, ext = Math.round(0.8 * hh);
+        const cont = (ya, yb) => { for (let y = Math.max(0, ya); y < Math.min(h, yb); y++) for (let x = Math.max(0, c0); x < Math.min(w, c1); x++) if (ink[y * w + x]) return true; return false; };
+        if (cont(t.y0 - ext, t.y0) && cont(t.y1, t.y1 + ext)) continue;
+      }
+    }
     r.bg = bgOf(cls, w, h, t.x0, t.y0, t.x1, t.y1); r.ti = i; r.box = [t.x0, t.y0, t.x1, t.y1]; accepted.add(i); snd.push(r);
   }
   // chữ trong địa danh / ghi chú: cụm số có cụm khác (không phải số) sát cạnh cùng hàng thì bỏ
@@ -144,9 +175,11 @@ export function readBlock(idx, W, H, P, k, X0, Y0, w, h, core) {
   }
   const out = [];
   for (const o of snd) { if (!inCore(o.x, o.y)) continue; out.push({ x: o.x + X0, y: o.y + Y0, v: o.v, dry: o.dry, txt: o.txt, h: o.h, conf: o.conf, bg: o.bg }); }
+  // ---- ký hiệu đá «+» / «✱» trong nước (rocks.js)
+  const rocks = readRocks({ ink, cls, w, h, soft }, k, inCore).map((q) => ({ x: q.x + X0, y: q.y + Y0, rock: q.rock }));
   // ---- độ cao: số đứng có chấm đỉnh / số trong ngoặc (heights.js)
   const hts = readHeights({ dk, ink, cls, line, w, h }, k, classifyUpright, inCore).map((q) => Object.assign({}, q, { x: q.x + X0, y: q.y + Y0 }));
-  return { snd: out, hts };
+  return { snd: out, hts, rocks };
 }
 
 // lọc sau: số lẻ mồ côi (chữ số chính dính nét kẻ nên mất), số lệch hẳn các số lân cận → nghi

@@ -1,17 +1,15 @@
 // Tàu khác chạy trên luồng trong cảnh 3D (giai đoạn 5): mô hình theo mẫu trong kho tàu (mỗi mẫu dựng một lần rồi clone),
 // nhấp nhô theo sóng, vệt nước sau lái + sóng mũi theo tốc độ (wake.js), đèn hàng hải đúng góc chiếu theo chỗ người nhìn:
-// đèn cột trắng 225° phía trước, đèn mạn đỏ (trái) / xanh (phải) 112,5° mỗi bên, đèn lái trắng 135° phía sau; tàu đang đánh cá
-// thêm hai đèn chiếu khắp vòng trên cột: lưới kéo xanh trên trắng, nghề khác đỏ trên trắng. Đèn to dần theo khoảng cách
+// góc chiếu và độ mờ ở mép theo COLREG (`navlights.js`, tính từ chỗ từng đèn tới camera); tàu đang đánh cá thêm hai đèn chiếu
+// khắp vòng trên cột (lưới kéo xanh trên trắng, nghề khác đỏ trên trắng) và tắt đèn cột (Quy tắc 26). Đèn to dần theo khoảng cách
 // để ở xa vẫn thấy một chấm sáng; ngoài tầm nhìn (sương mù) thì tắt.
 import { buildModel } from './shipdraw/model.js';
 import { modelGroup, farModel, lodGroup } from './shipdraw/mesh3.js';
 import { templateShip } from './fleet.js';
 import { Wake } from './wake.js';
+import { navIntensity } from './navlights.js';
 
 const COL = { W: 0xfff4e0, R: 0xff3b30, G: 0x34e07a };
-const wrapD = (a) => ((((a + 180) % 360) + 360) % 360) - 180;
-// góc chiếu theo phương vị người nhìn so với mũi tàu (độ, + về mạn phải)
-const SECT = { mast: (b) => Math.abs(b) <= 112.5, sideS: (b) => b >= 0 && b <= 112.5, sideP: (b) => b <= 0 && b >= -112.5, stern: (b) => Math.abs(b) >= 112.5, all: () => true };
 
 export class TrafficView {
   constructor(THREE, scene, glow) { this.T3 = THREE; this.scene = scene; this.glow = glow; this.g = new THREE.Group(); scene.add(this.g); this.cache = new Map(); this.items = new Map(); }
@@ -29,13 +27,13 @@ export class TrafficView {
     const lp = (c, x, y, z, sect, base) => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, color: c, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); sp.position.set(y, z - t.T, -x); sp.scale.setScalar(base); sp.visible = false; g.add(sp); lights.push({ sp, sect, base, fish: 0 }); return sp; };
     let top = null;
     for (const l of t.geom.lights || []) {
-      if (l.key === 'mast1' || l.key === 'mast2') { lp(COL.W, l.x, l.y, l.z, 'mast', 4.5); if (l.key === 'mast1') top = l; }
+      if (l.key === 'mast1' || l.key === 'mast2') { lp(COL.W, l.x, l.y, l.z, l.key, 4.5); if (l.key === 'mast1') top = l; }
       else if (l.key === 'sideP') lp(COL.R, l.x, l.y, l.z, 'sideP', 3.5);
       else if (l.key === 'sideS') lp(COL.G, l.x, l.y, l.z, 'sideS', 3.5);
       else if (l.key === 'stern') lp(COL.W, l.x, l.y, l.z, 'stern', 3.5);
     }
     // đèn đánh cá: hai đèn chiếu khắp vòng trên cột (trên: xanh lưới kéo / đỏ nghề khác; dưới: trắng)
-    if (top) { const a = lp(t.trawl ? COL.G : COL.R, top.x, 0, top.z + 1.2, 'all', 4.5), b = lp(COL.W, top.x, 0, top.z - 0.8, 'all', 4.5); lights[lights.length - 2].fish = 1; lights[lights.length - 1].fish = 1; void a; void b; }
+    if (top) { const a = lp(t.trawl ? COL.G : COL.R, top.x, 0, top.z + 1.2, 'fish', 4.5), b = lp(COL.W, top.x, 0, top.z - 0.8, 'fish', 4.5); lights[lights.length - 2].fish = 1; lights[lights.length - 1].fish = 1; void a; void b; }
     const H = t.geom.hull, wake = new Wake(THREE, this.scene);
     wake.setShip(g, { L: t.geom.dims.L, B: t.geom.dims.B, xa: H.xa, xf: H.xf }, (x) => H.yAt(Math.max(H.xa, Math.min(H.xf, x)), t.T, 1));
     this.g.add(g); return { g, t, lights, wake, mo: { z: 0, p: 0, r: 0, t: null }, L: t.geom.dims.L, B: t.geom.dims.B };
@@ -57,10 +55,12 @@ export class TrafficView {
       mo.z += (tz - mo.z) * Math.min(1, dt / 1.2); mo.p += (tp - mo.p) * Math.min(1, dt / 1.5); mo.r += (tr - mo.r) * Math.min(1, dt / 2);
       g.position.set(v.x, mo.z, -v.y); g.rotation.set(mo.p, -p, mo.r, 'YXZ'); g.updateMatrixWorld(true);
       // đèn: góc chiếu theo phương vị camera so với mũi tàu, cỡ theo khoảng cách
-      const dx = cam.x - v.x, dy = -cam.z - v.y, dist = Math.hypot(dx, dy), brg = wrapD(Math.atan2(dx, dy) * 180 / Math.PI - p * 180 / Math.PI), inVis = dist < (vis || 1e5) * 1.3;
+      const dist = Math.hypot(cam.x - v.x, -cam.z - v.y), inVis = dist < (vis || 1e5) * 1.3, cl = this._cv || (this._cv = new this.T3.Vector3());
+      if (dark && inVis) { cl.copy(cam); g.worldToLocal(cl); }
       for (const l of it.lights) {
-        const on = dark && inVis && (l.fish ? !!v.fishing : true) && SECT[l.sect](brg);
-        l.sp.visible = on; if (on) l.sp.scale.setScalar(Math.max(l.base, dist * 0.0032));
+        const mast = l.sect === 'mast1' || l.sect === 'mast2', p0 = l.sp.position;
+        const I = dark && inVis && (l.fish ? !!v.fishing : !(mast && v.fishing)) ? navIntensity(l.sect, Math.atan2(cl.x - p0.x, -(cl.z - p0.z)) * 180 / Math.PI) : 0;
+        l.sp.visible = I > 0.01; l.sp.material.opacity = I; if (I > 0.01) l.sp.scale.setScalar(Math.max(l.base, dist * 0.0032));
       }
       // vệt nước: chỉ tàu trong 2,5 km
       if (dist < 2500) it.wake.update(g, { x: v.x, y: v.y, psi: p }, { t, spd: v.u || 0, prop: Math.max(0.15, Math.min(1, (v.u || 0) / 4)), }, light, waveH, 0.5);

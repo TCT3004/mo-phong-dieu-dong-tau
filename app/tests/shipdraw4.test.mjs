@@ -21,7 +21,7 @@ function views() {
   ];
 }
 const px = (v, pts) => { const c = calibrate(v, ship); return pts.map((q) => c.toPx(q)); };
-const verts = (g, its) => { const out = []; for (const it of its || g.items) for (let i = 0; i < it.pos.length; i += 3) out.push([it.pos[i], it.pos[i + 1], it.pos[i + 2]]); return out; };
+const verts = (g, its) => { const out = []; for (const it of its || g.items.filter((q) => q.tag !== 'nav')) for (let i = 0; i < it.pos.length; i += 3) out.push([it.pos[i], it.pos[i + 1], it.pos[i + 2]]); return out; };
 const vol = (acc) => { let V = 0; const p = acc.pos, I = acc.idx; for (let t = 0; t < I.length; t += 3) { const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3; const A = [p[a + 1], p[a + 2] - 0, -p[a]], B = [p[b + 1], p[b + 2], -p[b]], C = [p[c + 1], p[c + 2], -p[c]]; V += (A[0] * (B[1] * C[2] - B[2] * C[1]) - A[1] * (B[0] * C[2] - B[2] * C[0]) + A[2] * (B[0] * C[1] - B[1] * C[0])) / 6; } return V; };
 const opts = { rails: false };
 

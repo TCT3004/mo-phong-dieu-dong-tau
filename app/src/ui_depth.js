@@ -80,6 +80,7 @@ export function pointCard() {
   if (!selPt) return '';
   const m = cache.get(selPt.r.id), p = m && m[selPt.k][selPt.i]; if (!p) return '';
   if (selPt.k === 'hts') return `<section class="card"><h2>Đang chọn: độ cao</h2>${fldN('dpV', 'Độ cao', 'm', p.v)}<div class="muted" style="margin-top:4px">${p.kind ? 'Số trong ngoặc: độ cao cả hòn (đặt ở chỗ cao nhất của hòn gần nhất).' : 'Chấm cạnh số: vị trí đỉnh núi.'}${p.user ? ' Bạn đã sửa / thêm.' : p.sus ? ' <b style="color:#FFD600">Nghi đọc sai</b> — ' + (WHY[p.why] || 'lệch so với hải đồ') + ', chưa dùng để dựng núi.' : ''}</div><div class="flex" style="gap:6px;margin-top:8px">${p.sus ? '<button class="btn sm pri" id="dpUse">Dùng điểm này</button>' : ''}<button class="btn warn sm" id="dpDel">Xóa độ cao</button></div></section>`;
+  if (p.rock) return `<section class="card"><h2>Đang chọn: ${p.rock === '*' ? 'đá lúc nổi lúc chìm' : 'đá ngầm'}</h2>${fldN('dpV', p.rock === '*' ? 'Nhô trên số 0 hải đồ' : 'Độ sâu trên đá', 'm', p.v)}<div class="muted" style="margin-top:4px">Ký hiệu «+» trên hải đồ: đá nguy hiểm, app đặt ${p.rock === '*' ? 'nhô 0,5 m (nằm trên bãi)' : 'sâu 0,5 m'} — chỉ nâng đáy đúng chỗ đá, không làm nông cả vùng. ${p.user ? 'Bạn đã sửa.' : 'Không phải đá thì «Xóa điểm».'}</div><div class="flex" style="gap:6px;margin-top:8px"><button class="btn warn sm" id="dpDel">Xóa điểm</button></div></section>`;
   const st = p.user ? 'bạn đã sửa / thêm' : p.sus ? 'nghi đọc sai — lệch hẳn các số xung quanh, chưa dùng để dựng mặt đáy' : 'app đọc tự động';
   return `<section class="card"><h2>Đang chọn: số đo sâu</h2>${fldN('dpV', p.dry ? 'Độ cao bãi cạn' : 'Độ sâu', 'm', p.v)}<label style="margin-top:6px;display:flex;gap:8px;align-items:center"><input type="checkbox" id="dpDry" ${p.dry ? 'checked' : ''} style="width:17px;height:17px"> Độ cao bãi cạn (số gạch chân, khô khi nước ròng)</label><div class="muted" style="margin-top:4px">${st}</div><div class="flex" style="gap:6px;margin-top:8px">${p.sus ? '<button class="btn sm pri" id="dpUse">Dùng điểm này</button>' : ''}<button class="btn warn sm" id="dpDel">Xóa điểm</button></div></section>`;
 }
@@ -97,13 +98,14 @@ export function initPointCard() {
 function removePt(p) {
   const m = cache.get(p.r.id); if (!m) return; const q = m[p.k][p.i];
   if (q) navFrom = { r: p.r, key: susKey(p.r, q) }; // «Sau ›» đi tiếp từ chỗ điểm vừa xóa
-  m[p.k].splice(p.i, 1); if (selPt && selPt.r === p.r && selPt.k === p.k) selPt = null; edited(p.r, p.k, m);
+  // số đo sâu xóa thì giữ dấu `del` (không dùng, không hiện) để lần đọc lại tờ sau không đưa số sai trở lại
+  if (p.k === 'snd' && q && !q.user) { q.del = true; delete q.sus; } else m[p.k].splice(p.i, 1); if (selPt && selPt.r === p.r && selPt.k === p.k) selPt = null; edited(p.r, p.k, m);
 }
 // lưu chỗ sửa và hẹn dựng lại (số đo sâu: chỉ dựng lại mặt nước, nhanh; độ cao: dựng lại cả núi)
 function edited(r, k, m0) {
   const m = m0 || cache.get(r.id); if (!m) return; cache.set(r.id, m);
   const sush = m.hts.filter((s) => s.sus).length;
-  r.dm = Object.assign({}, r.dm, { n: m.snd.length, sus: m.snd.filter((s) => s.sus).length + sush, sush, nh: m.hts.length });
+  r.dm = Object.assign({}, r.dm, { n: m.snd.filter((s) => !s.del).length, sus: m.snd.filter((s) => s.sus && !s.del).length + sush, sush, nh: m.hts.length });
   CS.catalog.putDLite(r.id, m).then(() => CS.catalog.save(r));
   const q = pending.get(r.id) || { water: false, full: false, t: 0 }; if (k === 'hts') q.full = true; else q.water = true;
   clearTimeout(q.t); q.t = setTimeout(() => { pending.delete(r.id); const mm = cache.get(r.id) || m;
@@ -134,7 +136,7 @@ function ptsInView(v) {
     if (!all && !r.dm.sus && !(selPt && selPt.r === r)) continue;
     const m = modelOf(r); if (!m) continue;
     for (const k of ['snd', 'hts']) m[k].forEach((p, i) => {
-      if (!all && !p.sus && !isSel(r, k, i)) return;
+      if (p.del || (!all && !p.sus && !isSel(r, k, i))) return;
       const M = r.xf.pxToMerc(p.x, p.y), W = CS.frame.mercToWorld(M[0], M[1]), s = v.m2s(W[0], W[1]);
       if (s[0] < -30 || s[1] < -30 || s[0] > w + 30 || s[1] > h + 30) return;
       out.push({ r, k, i, p, s, sus: !!p.sus });
@@ -165,11 +167,11 @@ export function drawDepthPts(v, g) {
     }
     if (sel) { g.strokeStyle = '#00E5FF'; g.lineWidth = 2.5; g.setLineDash([5, 3]); g.beginPath(); g.arc(s[0], s[1], sus ? R + 7 : 10, 0, 7); g.stroke(); g.setLineDash([]); }
     if (sus) { // số app đọc luôn hiện cạnh vòng, chữ vàng trên nền tối
-      g.font = 'bold 13px Segoe UI'; const t = (k === 'hts' ? '▲ ' : '') + fnum(p.v), tw = g.measureText(t).width, x = s[0] + R + 6, y = s[1] - 9;
+      g.font = 'bold 13px Segoe UI'; const t = (k === 'hts' ? '▲ ' : p.rock ? '✚ ' : '') + fnum(p.v), tw = g.measureText(t).width, x = s[0] + R + 6, y = s[1] - 9;
       g.fillStyle = 'rgba(20,16,0,.88)'; g.fillRect(x - 3, y - 1, tw + 6, 17); g.fillStyle = '#FFD600'; g.fillText(t, x, y + 12);
       if (p.dry) { g.strokeStyle = '#FFD600'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(x, y + 14.5); g.lineTo(x + tw, y + 14.5); g.stroke(); }
     } else if (txt || sel) {
-      g.font = 'bold 11px Segoe UI'; const t = fnum(p.v), tw = g.measureText(t).width; g.fillStyle = 'rgba(255,255,255,.85)'; g.fillRect(s[0] + 5, s[1] - 15, tw + 4, 13);
+      g.font = 'bold 11px Segoe UI'; const t = (p.rock ? '✚ ' : '') + fnum(p.v), tw = g.measureText(t).width; g.fillStyle = 'rgba(255,255,255,.85)'; g.fillRect(s[0] + 5, s[1] - 15, tw + 4, 13);
       g.fillStyle = col; g.fillText(t, s[0] + 7, s[1] - 4);
       if (p.dry) { g.strokeStyle = col; g.lineWidth = 1; g.beginPath(); g.moveTo(s[0] + 7, s[1] - 1.5); g.lineTo(s[0] + 7 + tw, s[1] - 1.5); g.stroke(); }
     }

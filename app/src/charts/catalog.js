@@ -155,7 +155,7 @@ class Catalog {
       r.dm = Object.assign({}, r.dm, { st: 'run', f: 0, s: 'Ghép ảnh hải đồ' }); this.emit({ type: 'dm', id: r.id });
       const tiles = await this.level0Tiles(r);
       if (stop) { r.dm = prevDm; this.emit({ type: 'dm', id: r.id }); throw aborted(); }
-      msg = { mode: 'full', tiles, TS, W: r.W, H: r.H, pal: Uint8Array.from(r.palettes.day).buffer, du: r.du || 250, mpp: this.mppOf(r), snd: opt.snd, hts: opt.hts, userHts: opt.userHts };
+      msg = { mode: 'full', tiles, TS, W: r.W, H: r.H, pal: Uint8Array.from(r.palettes.day).buffer, du: r.du || 250, mpp: this.mppOf(r), snd: opt.snd, hts: opt.hts, userHts: opt.userHts, userSnd: opt.userSnd };
     }
     const m = await new Promise((res, rej) => {
       const url = URL.createObjectURL(new Blob([READER_SRC], { type: 'text/javascript' })), w = new Worker(url);

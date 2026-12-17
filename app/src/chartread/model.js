@@ -3,7 +3,8 @@
 import { loadTemplates } from './digits.js';
 import { readBlock, postFilter, dedupeHeights } from './read.js';
 import { halfMasks, landElevation } from './terrain.js';
-import { paletteInfo, waterTintIds, pureWater } from './img.js';
+import { paletteInfo, inkLevel, waterTintIds, pureWater } from './img.js';
+import { applyRocks } from './rocks.js';
 import { edgeSamples, cellClasses, cellTints, composeGrid } from './surface.js';
 import { ALG } from './version.js';
 import { isoLines } from './isobath.js';
@@ -20,24 +21,27 @@ export function coastHeight(snd) {
 
 // đọc số trên cả tờ theo khối 2048² (lề chồng để không cắt cụm số)
 export function readAll(idx, W, H, P, k, onProgress) {
-  const B = 2048, OV = Math.ceil(130 * k); let snd = [], hts = [], done = 0; const nb = Math.ceil(W / B) * Math.ceil(H / B);
+  const B = 2048, OV = Math.ceil(130 * k); let snd = [], hts = [], rocks = [], done = 0; const nb = Math.ceil(W / B) * Math.ceil(H / B);
   for (let by = 0; by < H; by += B) for (let bx = 0; bx < W; bx += B) {
     const X0 = Math.max(0, bx - OV), Y0 = Math.max(0, by - OV), X1 = Math.min(W, bx + B + OV), Y1 = Math.min(H, by + B + OV);
     const r = readBlock(idx, W, H, P, k, X0, Y0, X1 - X0, Y1 - Y0, [bx, by, Math.min(W, bx + B), Math.min(H, by + B)]);
-    snd.push(...r.snd); hts.push(...r.hts); done++; if (onProgress) onProgress(done / nb);
+    snd.push(...r.snd); hts.push(...r.hts); rocks.push(...(r.rocks || [])); done++; if (onProgress) onProgress(done / nb);
   }
   const keep = postFilter(snd, k).map((o) => ({ x: Math.round(o.x * 10) / 10, y: Math.round(o.y * 10) / 10, v: o.v, dry: !!o.dry, sus: !!o.suspect }));
+  // đá: điểm riêng trong danh sách số đo (v = 0,5, `rock`), không dùng nối mặt đáy
+  for (const q of rocks) keep.push({ x: Math.round(q.x * 10) / 10, y: Math.round(q.y * 10) / 10, v: 0.5, dry: false, sus: false, rock: q.rock });
   return { snd: keep, hts: dedupeHeights(hts, k).map((h) => Object.assign({ x: Math.round(h.x), y: Math.round(h.y), v: h.v, kind: h.kind }, h.sus ? { sus: true, why: h.why } : {})) };
 }
 
-// opts: { du (dpi in), mpp (m / điểm ảnh tờ), snd?, hts? (có sẵn thì không đọc lại), userHts? (đọc lại độ cao nhưng giữ các độ cao người dùng sửa / thêm), hc?, onProgress(f, chữ), log }
+// opts: { du (dpi in), mpp (m / điểm ảnh tờ), snd?, hts? (có sẵn thì không đọc lại), userHts? / userSnd? (đọc lại nhưng giữ độ cao / số đo sâu người dùng sửa, thêm — số đo đã xóa giữ dạng `del`), hc?, onProgress(f, chữ), log }
 export async function buildDepthModel(idx, W, H, pal, opts = {}) {
   const prog = opts.onProgress || (() => {}), log = opts.log || (() => {});
   await loadTemplates();
-  const P = paletteInfo(pal), k = (opts.du || 250) / 250;
+  const P = paletteInfo(pal, inkLevel(idx, pal)), k = (opts.du || 250) / 250;
   let snd = opts.snd, hts = opts.hts;
   if (!snd || !hts) { const r = readAll(idx, W, H, P, k, (f) => prog(f * 0.55, 'Đọc số độ sâu, độ cao')); if (!snd) snd = r.snd; if (!hts) hts = r.hts; }
   // độ cao người dùng sửa / thêm thay số app đọc ở gần đó (≤ 40 điểm ảnh)
+  if (opts.userSnd && opts.userSnd.length) { const U = opts.userSnd; snd = snd.filter((s) => !U.some((u) => Math.abs(u.x - s.x) < 30 * k && Math.abs(u.y - s.y) < 30 * k)).concat(U); }
   if (opts.userHts && opts.userHts.length) { const U = opts.userHts; hts = hts.filter((h) => !U.some((u) => Math.abs(u.x - h.x) < 40 * k && Math.abs(u.y - h.y) < 40 * k)).concat(U); }
   log('số đo sâu ' + snd.length + ', độ cao ' + hts.length);
   const hc = opts.hc || coastHeight(snd);
@@ -51,21 +55,21 @@ export async function buildDepthModel(idx, W, H, pal, opts = {}) {
   prog(0.85, 'Đọc đường đẳng sâu');
   const iso = isoLines(idx, W, H, P, k, cl, gw, gh, CELL, log), info = {};
   prog(0.93, 'Dựng mặt đáy');
-  const z = composeGrid({ cl, tn, gw, gh, cell: CELL, W2, H2, Eland: T.E, edges, snd, mpp, iso, k, info });
+  const z = applyRocks(composeGrid({ cl, tn, gw, gh, cell: CELL, W2, H2, Eland: T.E, edges, snd: snd.filter((s) => !s.rock), mpp, iso, k, info }), snd, gw, gh, CELL, mpp);
   prog(1, 'Xong');
   return { alg: ALG, made: Date.now(), W, H, cell: CELL, gw, gh, hc, mpp, k, nTint: M.nTint, interval: T.interval, levels: T.levels, fit: T.fit, nSpots: T.nSpots, isoAll: info.isoAll || 0, isoOk: info.isoOk || 0, snd, hts, z, cl, tn, edges, iso };
 }
 
 // dựng lại phần nước / bãi sau khi sửa số đo sâu (không cần ảnh hải đồ): giữ ô đất, tam giác lại
 export function rebuildWater(m) {
-  const info = {}, z = composeGrid({ cl: m.cl, tn: m.tn || null, gw: m.gw, gh: m.gh, cell: m.cell, W2: 0, H2: 0, Eland: null, edges: m.edges, snd: m.snd, zPrev: m.z, mpp: m.mpp, iso: m.iso, k: m.k || 1, info });
+  const info = {}, z = applyRocks(composeGrid({ cl: m.cl, tn: m.tn || null, gw: m.gw, gh: m.gh, cell: m.cell, W2: 0, H2: 0, Eland: null, edges: m.edges, snd: m.snd.filter((s) => !s.rock), zPrev: m.z, mpp: m.mpp, iso: m.iso, k: m.k || 1, info }), m.snd, m.gw, m.gh, m.cell, m.mpp);
   return Object.assign({}, m, { z, alg: ALG, made: Date.now(), isoAll: info.isoAll || 0, isoOk: info.isoOk || 0 });
 }
 
 // tờ dựng bằng thuật toán cũ: lấy thêm từ ảnh màu nước từng ô (đa số trong ô, ô bãi / đất bỏ qua) và đường đẳng sâu,
 // rồi dựng lại mặt nước — không đọc lại số, không dựng lại núi, giữ số đo / độ cao và chỗ người dùng sửa. du: dpi của tờ
 export function addImageLayers(idx, W, H, pal, m, du = 250) {
-  const P = paletteInfo(pal), k = du / 250, { gw, gh, cell, cl } = m;
+  const P = paletteInfo(pal, inkLevel(idx, pal)), k = du / 250, { gw, gh, cell, cl } = m;
   if (m.tn && (m.alg || 1) >= 3) return rebuildWater(Object.assign({}, m, { iso: isoLines(idx, W, H, P, k, cl, gw, gh, cell), k })); // đã có màu nước
   const { TI, n } = waterTintIds(idx, P), tint2 = new Uint8Array(gw * gh);
   const c = new Uint8Array(8);

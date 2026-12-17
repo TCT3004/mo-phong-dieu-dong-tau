@@ -14,6 +14,7 @@
 //   lights: { mast1: [x, z], mast2, side: [x, z], stern, anchF, anchA, nuc }, eye: [x, z],
 //   fits: [[kind, x, y, z, { l, w, h, rot, … }]], opts: { colors, hullNo, … } }
 // Hàm deck(x) cho biết cao độ boong tại x để đặt chi tiết (spec có thể là hàm nhận { deck, hb }).
+import { colregPlan } from '../navlights.js';
 const PX = 20, M = 100;
 let uid = 0; const id = (p) => p + (++uid).toString(36) + Math.random().toString(36).slice(2, 6);
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -40,7 +41,8 @@ export function hbFn(sp) {
 
 export function genModel(spec) {
   const deck = deckFn(spec), hb = hbFn(spec), sp = typeof spec.build === 'function' ? Object.assign({}, spec, spec.build({ deck, hb })) : spec;
-  const { L, B, D, T } = sp, h2 = L / 2, H = sp.H || D * 3.2, W = B + 4;
+  const { L, B, D, T } = sp, h2 = L / 2, W = B + 4;
+  const H = Math.max(sp.H || D * 3.2, ...Object.values(colregPlan(sp.lights, deck, L, B)).filter(Boolean).map((v) => v[1] + 1.5)); // khung hình chứa cả đèn đã nâng
   const side = { id: id('v'), kind: 'side', name: 'Mạn (mẫu)', imgId: null, iw: Math.round(L * PX + 2 * M), ih: Math.round(H * PX + 2 * M), dims: [] };
   const top = { id: id('v'), kind: 'top', name: 'Mặt boong (mẫu)', imgId: null, iw: side.iw, ih: Math.round(W * PX + 2 * M), dims: [] };
   const front = { id: id('v'), kind: 'front', name: 'Mặt cắt (mẫu)', imgId: null, iw: Math.round(W * PX + 2 * M), ih: Math.round(D * 1.3 * PX + 2 * M), dims: [] };
@@ -109,7 +111,9 @@ export function genModel(spec) {
   if (sp.anchors) { const [ax, az] = sp.anchors, al = Math.max(0.8, L / 55), ah = Math.max(0.9, L / 50); for (const s of ['T', 'P']) add(side, ['neo', s], rect(ax - al / 2, az - ah / 2, ax + al / 2, az + ah / 2)); }
   if (sp.winch) { const [x0, x1] = sp.winch, z = deck((x0 + x1) / 2); add(side, ['neo', 'toi'], rect(x0, z, x1, z + Math.max(0.6, L / 90))); }
   const LT = { mast1: ['den', 'cot', 'truoc'], mast2: ['den', 'cot', 'sau'], stern: ['den', 'lai'], anchF: ['den', 'neo', 'mui'], anchA: ['den', 'neo', 'lai'], nuc: ['den', 'tinhieu'], deckL: ['den', 'boong'] };
-  for (const [k, v] of Object.entries(sp.lights || {})) { if (!v) continue; if (k === 'side') { add(side, ['den', 'man', 'T'], [v]); add(side, ['den', 'man', 'P'], [v]); } else if (LT[k]) add(side, LT[k], [v]); }
+  // đèn hàng hải đặt lại cho đúng COLREG (độ cao, khoảng cách hai đèn cột, đèn mạn không trước đèn cột…)
+  const LTS = colregPlan(sp.lights, deck, L, B);
+  for (const [k, v] of Object.entries(LTS)) { if (!v) continue; if (k === 'side') { add(side, ['den', 'man', 'T'], [v]); add(side, ['den', 'man', 'P'], [v]); } else if (LT[k]) add(side, LT[k], [v]); }
   if (sp.eye) add(side, ['buong', 'mat'], [sp.eye]);
   let fn = 0; const fits = (sp.fits || []).map(([kind, x, y, z, o]) => Object.assign({ id: 'f' + (++fn).toString(36) + Math.random().toString(36).slice(2, 6), kind, x: r2(x), y: r2(y), z: r2(z), rot: 0 }, o || {}));
   return { v: 1, name: sp.name || 'Tàu mẫu', views: [side, top, front], parts, fits, guides: [], opts: Object.assign({ rails: true, roofRails: true }, sp.opts || {}), template: true };

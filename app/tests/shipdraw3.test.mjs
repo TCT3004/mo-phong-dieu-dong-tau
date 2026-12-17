@@ -16,7 +16,7 @@ function views() {
   return [side, top, front];
 }
 const px = (v, pts) => { const c = calibrate(v, ship); return pts.map((q) => c.toPx(q)); };
-const verts = (g) => { const out = []; for (const it of g.items) for (let i = 0; i < it.pos.length; i += 3) out.push([it.pos[i], it.pos[i + 1], it.pos[i + 2]]); return out; };
+const verts = (g) => { const out = []; for (const it of g.items.filter((q) => q.tag !== 'nav')) for (let i = 0; i < it.pos.length; i += 3) out.push([it.pos[i], it.pos[i + 1], it.pos[i + 2]]); return out; };
 function signedVol(acc) {
   const grp = modelGroup(THREE, { items: [acc], dims: { T: 0 } }), p = grp.children[0].geometry.attributes.position; let V = 0;
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();

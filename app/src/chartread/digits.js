@@ -104,6 +104,11 @@ export function classifyItalic(img, w, h) {
   const f = feature(img, w, h); if (!f) return { c: 'x', conf: 0, sim: 0, h: 0 };
   const r = knn(TPL.it, f, 0.5, 5); r.h = f.ch; r.asp = f.asp; return r;
 }
+// như trên nhưng chỉ chọn trong các chữ số (để xét lại mảnh «x» nghi là số 1 của phông lạ)
+export function classifyItalicDigit(img, w, h) {
+  const f = feature(img, w, h); if (!f) return { c: 'x', conf: 0, sim: 0 };
+  return knn(TPL.it, f, 0.5, 5, ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
+}
 // chữ đứng (độ cao) → { c: '0'..'9' | '(' | ')' | 'x', conf, sim } — kNN 5 tâm cụm, mẫu gom từ hải đồ thật
 export function classifyUpright(img, w, h) {
   const f = feature(img, w, h); if (!f) return { c: 'x', conf: 0, sim: 0 };

@@ -11,6 +11,7 @@ import { Wake } from './wake.js';
 import { buildScenery } from './scenery.js';
 import { MooredView } from './moored3d.js';
 import { TrafficView } from './traffic3d.js';
+import { navIntensity } from './navlights.js';
 
 export const QUALITY = {
   // ter: [nửa vùng mịn (m), bước lưới vùng mịn (m), bước lưới xa nhất (m), bước lưới vùng rất mịn quanh tàu (m), nửa vùng rất mịn (m)]
@@ -363,7 +364,11 @@ export class View3D {
     if (this.scen && this.scen.userData.night) this.scen.userData.night.visible = dark;
     if (this.W) this.moored.update(this.W, e, dark, (x, z, t) => this.waveH(x, z, t));
     this.traffic.update(this.trList, e, dark, (x, z, t) => this.waveH(x, z, t), this.cam.position, e.vis, day);
-    for (const k in this.navL) for (const sp of this.navL[k]) sp.visible = !!(e.lights && e.lights[k]) && dark;
+    // đèn hàng hải tàu mình: góc chiếu theo COLREG — phương vị camera nhìn từ từng đèn trong hệ tàu (X mạn phải, −Z mũi), mờ dần ở mép góc chiếu
+    { this.shipG.updateMatrixWorld(); const cl = (this._cv3 || (this._cv3 = new THREE.Vector3())).copy(this.cam.position); this.shipG.worldToLocal(cl);
+      for (const k in this.navL) { const on = !!(e.lights && e.lights[k]) && dark;
+        for (const sp of this.navL[k]) { let I = 0; if (on) { const p = sp.position; I = navIntensity(k, Math.atan2(cl.x - p.x, -(cl.z - p.z)) * 180 / Math.PI); }
+          sp.visible = I > 0.01; sp.material.opacity = I; } } }
     const haloK = 1 + 2.2 * (1 - Math.min(1, e.vis / 3000)) + 0.8 * (e.rain || 0);
     for (const m of this.marks) {
       const o = m.o, per = Math.max(0.5, +o.period || 3), on = Math.max(0.2, +o.flash || 0.5), grp = Math.max(1, Math.round(+o.grp || 1)), gap = Math.max(on + 0.5, 1.5);

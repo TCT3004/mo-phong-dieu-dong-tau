@@ -47,3 +47,12 @@ test('dựng núi: số xa đất và cao bất thường bị nghi, số ngư�
   assert.ok(Math.abs((bi % W2) - 110) <= 3 && Math.abs(((bi / W2) | 0) - 100) <= 3, 'đỉnh tại ' + (bi % W2) + ',' + ((bi / W2) | 0));
   assert.ok(Math.abs(T.E[bi] - 40) < 4, 'cao ' + T.E[bi]);
 });
+
+test('hòn nhỏ mà cao (đá vôi): sườn dốc đứng ngay từ mép nước', () => {
+  const W2 = 120, H2 = 120, n = W2 * H2, cls2 = new Uint8Array(n).fill(1), z0 = () => new Uint8Array(n);
+  for (let y = 0; y < H2; y++) for (let x = 0; x < W2; x++) if (Math.hypot(x - 60, y - 60) < 10) cls2[y * W2 + x] = 3; // bán kính 10 ô = 40 m
+  const hts = [{ x: 120, y: 120, v: 60, kind: 0 }];
+  const T = landElevation({ W2, H2, cls2, or2: z0(), thick2: z0(), thin2: z0(), white2: z0() }, hts, 2, 3, 1);
+  const e2 = T.E[60 * W2 + 60 + 8]; // cách mép nước 2 ô (8 m)
+  assert.ok(e2 >= 3 + 0.25 * 57, 'cao ' + e2 + ' m ở 8 m trong bờ'); // dốc ≥ 2 : 1 ngay sát bờ
+});

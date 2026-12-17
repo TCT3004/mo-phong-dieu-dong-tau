@@ -512,14 +512,14 @@ export function initSet() {
 export async function initCharts() {
   await CS.catalog.init(); drawLib(); drawStatus();
   // tờ KAP nạp từ bản trước chưa đọc độ sâu: đọc nền lần lượt (mỗi tờ một lần; tờ đang dở lúc tắt app thì đọc lại)
-  // tờ đã đọc bằng thuật toán cũ: đọc lại độ cao bằng cách đọc mới rồi dựng lại cả tờ, giữ số đo sâu và độ cao người dùng sửa / thêm;
+  // tờ đã đọc bằng thuật toán cũ: đọc lại cả tờ bằng cách đọc mới, giữ số đo sâu / độ cao người dùng sửa, thêm, xóa;
   // tờ đang dựng dở lúc tắt app thì dựng lại từ ảnh, giữ số đo nếu đã có
   setTimeout(async () => { for (const r of CS.catalog.records) { if (r.kind !== 'kap' || !r.ready) continue;
     const alg = (r.dm && r.dm.alg) || 1, keep = async () => { const l = await CS.catalog.getDLite(r.id).catch(() => null); return l && l.snd ? { snd: l.snd, hts: l.hts || [] } : {}; };
-    // đọc lại độ cao (thuật toán đọc độ cao mới), giữ số đo sâu và độ cao người dùng sửa / thêm
-    const keepSnd = async () => { const l = await CS.catalog.getDLite(r.id).catch(() => null); return l && l.snd ? { snd: l.snd, userHts: (l.hts || []).filter((h) => h.user) } : {}; };
+    // đọc lại cả tờ (thuật toán đọc mới), giữ số đo sâu / độ cao người dùng sửa, thêm, xóa
+    const keepUser = async () => { const l = await CS.catalog.getDLite(r.id).catch(() => null); return l && l.snd ? { userSnd: l.snd.filter((s) => s.user || s.del), userHts: (l.hts || []).filter((h) => h.user) } : {}; };
     if (!r.dm || r.dm.st === 'run') CS.catalog.readDepth(r, r.dm ? await keep() : {}).catch(() => {});
-    else if (r.dm.st === 'ok' && alg < DM_ALG) CS.catalog.readDepth(r, alg >= WATER_ONLY_FROM ? { water: true } : alg >= TINT_FROM ? { tint: true } : await keepSnd()).catch(() => {}); } }, 4000);
+    else if (r.dm.st === 'ok' && alg < DM_ALG) CS.catalog.readDepth(r, alg >= WATER_ONLY_FROM ? { water: true } : alg >= TINT_FROM ? { tint: true } : await keepUser()).catch(() => {}); } }, 4000);
   const keys = await DB.keys('charts');
   if (keys && keys.length) {
     const files = []; for (const k of keys) { const f = await DB.get('charts', k); if (f) files.push(f instanceof File ? f : new File([f], String(k))); }

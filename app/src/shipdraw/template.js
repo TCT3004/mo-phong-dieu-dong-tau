@@ -1,5 +1,6 @@
 // Mẫu "tàu pháo cỡ nhỏ" CHUNG CHUNG, tự dựng (không theo tàu thật nào) — để xem thử cách vẽ và để kiểm thử.
 // Vẽ trên lưới không có ảnh: 20 điểm ảnh / m ở chiều dài mẫu 62 m; app co giãn theo LOA, B của tàu ở tab 1.
+import { colregPlan } from '../navlights.js';
 const PX = 20, L0 = 62, B0 = 9.5, M = 100;
 let uid = 0; const id = (p) => p + (++uid).toString(36) + Date.now().toString(36).slice(-4);
 
@@ -29,9 +30,9 @@ export function makeTemplate() {
   add(side, ['buong', 'canhP'], rect(1.2, 10.0, 4.4, 10.5)); add(top, ['buong', 'canhP'], rect(1.2, 3.4, 4.4, 5.4));
   add(side, ['khoi', 'giua'], [[-11.4, 7.6], [-7, 7.6], [-7.6, 10.4], [-11.8, 10.4]]); add(top, ['khoi', 'giua'], rect(-11.6, -1.1, -7.2, 1.1));
   // cột, radar
-  add(side, ['cot', 'chinh', 'than'], [[-0.7, 12.4], [0.4, 12.4], [0.05, 21.2], [-0.3, 21.2]]);
-  add(side, ['cot', 'chinh', 'xa'], rect(-0.6, 17.9, 0.6, 18.1));
-  add(side, ['radar', 'cot'], rect(-1.4, 19.3, 1.4, 19.9));
+  add(side, ['cot', 'chinh', 'than'], [[-2.2, 12.4], [-1.1, 12.4], [-1.45, 21.2], [-1.8, 21.2]]);
+  add(side, ['cot', 'chinh', 'xa'], rect(-2.1, 17.9, -0.9, 18.1));
+  add(side, ['radar', 'cot'], rect(-2.9, 19.3, -0.1, 19.9));
   // vũ khí (khối hình bên ngoài để nhìn), xuồng, bè, neo, tời
   add(side, ['vukhi', 'phao', 'mui', 'vua'], rect(11, 5.4, 14.6, 7.3));
   add(side, ['vukhi', 'phao', 'lai', 'nho'], rect(-24.4, 4.9, -21.8, 6.2));
@@ -40,10 +41,13 @@ export function makeTemplate() {
   add(side, ['neo', 'T'], rect(26.4, 3.8, 27.6, 4.8)); add(side, ['neo', 'P'], rect(26.4, 3.8, 27.6, 4.8));
   add(side, ['neo', 'toi'], rect(21.6, 6.1, 23.4, 6.8));
   // đèn và vị trí người điều động
-  add(side, ['den', 'man', 'T'], [[3.6, 11.0]]); add(side, ['den', 'man', 'P'], [[3.6, 11.0]]);
-  add(side, ['den', 'cot', 'truoc'], [[-0.1, 21.5]]); add(side, ['den', 'lai'], [[-30.7, 6.2]]);
-  add(side, ['den', 'neo', 'mui'], [[29.6, 8.6]]); add(side, ['den', 'neo', 'lai'], [[-29.2, 7.0]]);
-  add(side, ['den', 'tinhieu'], [[0.6, 16.4]]);
+  // đèn đặt lại cho đúng COLREG (tàu 62 m: đèn cột trước ở mũi, đèn cột sau trên cột chính cao hơn ≥ 4,5 m, cách ≥ nửa chiều dài…)
+  { const DK = [[-31, 5.0], [-20, 4.9], [0, 5.0], [12, 5.4], [22, 6.2], [31, 6.9]], deck = (x) => { for (let i = 1; i < DK.length; i++) if (x <= DK[i][0]) return DK[i - 1][1] + (DK[i][1] - DK[i - 1][1]) * (x - DK[i - 1][0]) / (DK[i][0] - DK[i - 1][0]); return DK[DK.length - 1][1]; };
+    const lt = colregPlan({ mast1: [-1.6, 21.5], side: [3.6, 11.0], stern: [-30.7, 6.2], anchF: [29.6, 8.6], anchA: [-29.2, 7.0], nuc: [-0.9, 16.4] }, deck, L0, B0);
+    add(side, ['den', 'man', 'T'], [lt.side]); add(side, ['den', 'man', 'P'], [lt.side]);
+    add(side, ['den', 'cot', 'truoc'], [lt.mast1]); if (lt.mast2) add(side, ['den', 'cot', 'sau'], [lt.mast2]); add(side, ['den', 'lai'], [lt.stern]);
+    add(side, ['den', 'neo', 'mui'], [lt.anchF]); add(side, ['den', 'neo', 'lai'], [lt.anchA]);
+    add(side, ['den', 'tinhieu'], [lt.nuc]); }
   add(side, ['buong', 'mat'], [[2.6, 11.7]]);
   // chi tiết thư viện (mét, theo tàu dài 62 m): cột bích, đèn pha cánh gà, ăng-ten roi, còi, vòm quang điện, cầu thang
   let fn = 0; const fits = [], fit = (kind, x, y, z, o) => fits.push(Object.assign({ id: 'f' + (++fn).toString(36) + Date.now().toString(36).slice(-4), kind, x, y, z, rot: 0 }, o));

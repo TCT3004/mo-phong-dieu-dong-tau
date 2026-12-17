@@ -8,7 +8,8 @@ import { calibrate } from './calib.js';
 import { Acc, loft, tubeV, cyl, box, ellipsoid, loftRings, sArea } from './prims.js';
 import { shapePts, simplifyPts } from './curve.js';
 import { deriveCorners, c3Rings, smoothRings, buildCornerSolid, sliceTris } from './corners.js';
-import { buildFit, FIT_KINDS } from './fittings.js';
+import { buildFit, FIT_KINDS, navPoints, fitDefaults } from './fittings.js';
+import { checkLights } from '../navlights.js';
 
 export { loftRings };
 // cắt đa giác bằng đường thẳng đứng h = x → [v nhỏ nhất, v lớn nhất] (null nếu không cắt)
@@ -288,6 +289,16 @@ export function buildModel(model, ship) {
   for (const q of P) { if (used.has(q) || !SOLID.has(q.role) || !q.closed) continue; if (q.vk === 'top') solid(q); else if (q.vk === 'front' || q.vk === 'back') { used.add(q); src[q.p.id] = 'chưa dựng — cần thêm hình mạn hoặc mặt boong'; warn.push('Có chi tiết chỉ vẽ ở hình nhìn từ ' + (q.vk === 'back' ? 'lái' : 'mũi') + ' — vẽ thêm ở hình mạn hoặc mặt boong để app biết nằm ở đâu dọc tàu'); } }
   // chi tiết đặt sẵn từ thư viện
   for (const f of model.fits || []) { if (!FIT_KINDS[f.kind]) continue; mark([f.id], () => { const I = f.kind === 'anchor' ? anchorFit(f) : buildFit(f, faccs, movers); if (I) fitInfo[f.id] = I; }); }
+  // đèn hàng hải đặt từ thư viện thay đèn cùng loại vẽ ở cây chi tiết; đèn cột / đèn neo xếp từ mũi về lái (trước nhất = đèn cột trước / đèn neo trước)
+  { const lib = [];
+    for (const f of model.fits || []) for (const p of navPoints(f)) lib.push({ nav: p.nav, x: (+f.x || 0) + p.u, y: (+f.y || 0) + p.v, z: (+f.z || 0) + p.w, lib: f.id });
+    const by = (n) => lib.filter((l) => l.nav === n).sort((a, b) => b.x - a.x), keyed = [];
+    by('mast').slice(0, 2).forEach((l, i) => keyed.push(Object.assign(l, { key: i ? 'mast2' : 'mast1' })));
+    by('anchor').slice(0, 2).forEach((l, i) => keyed.push(Object.assign(l, { key: i ? 'anchA' : 'anchF' })));
+    for (const n of ['sideP', 'sideS', 'stern']) { const l = by(n)[0]; if (l) keyed.push(Object.assign(l, { key: n })); }
+    for (const l of by('nuc')) keyed.push(Object.assign(l, { key: 'nuc' }));
+    const ks = new Set(keyed.map((l) => l.key)); for (let i = lights.length - 1; i >= 0; i--) if (ks.has(lights[i].key)) lights.splice(i, 1);
+    for (const l of keyed) { delete l.nav; lights.push(l); } }
   // lan can mép boong
   if (opts.rails !== false) {
     // một vòng lan can khép kín: mạn phải từ lái tới mũi, hai bên gặp nhau ở sống mũi, mạn trái về lái, ngang qua lái; 2 thanh (cao 1 m và 0,5 m)
@@ -333,7 +344,35 @@ export function buildModel(model, ship) {
   if (!has('mast1')) { if (lmTop) lights.push({ key: 'mast1', x: lmTop.f.x, y: lmTop.f.y, z: lmTop.I.top + 0.3, auto: true }); else lights.push({ key: 'mast1', x: mast ? (mast.bb[0] + mast.bb[2]) / 2 : mid, y: 0, z: mast ? mast.bb[3] + 0.3 : (br ? br.z1 : deckZ(mid)) + 6, auto: true }); }
   if (!has('anchF')) lights.push({ key: 'anchF', x: H.xf - 1.5, y: 0, z: deckZ(H.xf - 1.5) + 4, auto: true });
   if (!has('anchA')) lights.push({ key: 'anchA', x: H.xa + 1, y: 0, z: deckZ(H.xa) + 3, auto: true });
-  const nuc = lights.filter((l) => l.key === 'nuc'); if (nuc.length === 1) lights.push({ key: 'nuc', x: nuc[0].x, y: nuc[0].y, z: nuc[0].z - 2 });
+  const nuc = lights.filter((l) => l.key === 'nuc'); if (nuc.length === 1) lights.push({ key: 'nuc', x: nuc[0].x, y: nuc[0].y, z: nuc[0].z - (H.L >= 20 ? 2 : 1) });
+  // đèn mạn chỉ vẽ ở hình mạn (chưa có vị trí ngang) và đèn tự đặt: gắn vào vách thượng tầng / cánh gà ở đúng độ cao, không có thì sát mạn tàu
+  const structY = (x, z, sg) => { let best = 0;
+    for (const so of solids) { if (!so.slices || !so.slices.length || so.role === 'bulwark') continue; let sl = null, d = Infinity; for (const q of so.slices) { const dd = Math.abs(q.x - x); if (dd < d) { d = dd; sl = q; } }
+      if (!sl || d > 1) continue;
+      for (const r of sl.rings) for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length]; if (a[1] === b[1] || (a[1] - z) * (b[1] - z) > 0) continue; const y = a[0] + (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]); if (y * sg > best) best = y * sg; } }
+    return best; };
+  for (const l of lights) { if ((l.key !== 'sideP' && l.key !== 'sideS') || l.yTop || l.lib) continue; const sg = l.key === 'sideS' ? 1 : -1, sy = structY(l.x, l.z - 0.25, sg); if (sy > 0.3) l.y = sg * (sy + 0.14); }
+  // chỗ đỡ cao nhất ngay dưới (x, y) không quá zl: boong, nóc / mặt khối, đỉnh chi tiết thư viện, đỉnh cột vẽ ở hình mạn
+  const supportZ = (x, y, zl) => { let z = deckZ(x);
+    for (const so of solids) { if (!so.slices || !so.slices.length) continue; let sl = null, d = Infinity; for (const q of so.slices) { const dd = Math.abs(q.x - x); if (dd < d) { d = dd; sl = q; } }
+      if (!sl || d > 0.6) continue;
+      for (const r of sl.rings) for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length]; if ((a[0] - y) * (b[0] - y) > 0 || a[0] === b[0]) continue; const zz = a[1] + (b[1] - a[1]) * (y - a[0]) / (b[0] - a[0]); if (zz <= zl + 0.05 && zz > z) z = zz; } }
+    for (const I of Object.values(fitInfo)) { const b = I && I.bb; if (b && x >= b[0] - 0.15 && x <= b[3] + 0.15 && y >= b[1] - 0.15 && y <= b[4] + 0.15 && b[5] <= zl + 0.05 && b[5] > z) z = b[5]; }
+    for (const q of P) if (q.role === 'mast' && q.vk === 'side' && Math.abs(y) < 0.6 && x >= q.bb[0] - 0.3 && x <= q.bb[2] + 0.3 && q.bb[3] <= zl + 0.05 && q.bb[3] > z) z = q.bb[3];
+    return z; };
+  // thân đèn (kính màu, vỏ che, tấm chắn đèn mạn) cho đèn không đặt từ thư viện; đèn lái / neo / đỏ có cột mảnh từ boong lên
+  // thân đèn để riêng (khối `nav`): kính sáng màu, không lẫn với chi tiết khác khi đo / chọn
+  const nacc = { dark: new Acc(0x1d1f21, true, 'nav'), white: new Acc(0xf3efe2, true, 'nav'), red: new Acc(0xd2261c, true, 'nav'), green: new Acc(0x1fae55, true, 'nav') };
+  Object.assign(nacc, { super: nacc.dark, metal: nacc.dark, yellow: nacc.white, black: nacc.dark });
+  const LK = { mast1: 'navmast', mast2: 'navmast', sideP: 'navport', sideS: 'navstbd', stern: 'navstern', anchF: 'navanchor', anchA: 'navanchor', nuc: 'navanchor' };
+  for (const l of lights) {
+    if (l.lib || !LK[l.key]) continue; const kind = LK[l.key], d = fitDefaults(kind, 60), zb = l.z - d.h * (FIT_KINDS[kind].lz || 0.5);
+    buildFit(Object.assign(d, { id: 'nav_' + l.key, x: l.x, y: l.y, z: zb, col: l.key === 'nuc' ? 'red' : undefined }), nacc, movers);
+    if (l.key === 'sideP' || l.key === 'sideS') continue;
+    const zs = supportZ(l.x, l.y, zb); if (zb - zs > 0.08) cyl(nacc.dark, [l.x, l.y, zs - 0.05], [l.x, l.y, zb + 0.02], 0.04, 0.04, 6); // cột đèn mảnh từ chỗ đỡ lên
+  }
+  // kiểm tra vị trí đèn theo COLREG (hiện ở thông tin mô hình của bàn vẽ)
+  for (const v of checkLights(lights, { xa: H.xa, xf: H.xf, deckZ, hb: hbAt }, { L: H.L, B: +ship.B || 2 * hbAt(0) })) warn.push('Đèn (COLREG): ' + v.msg);
   // chỗ treo cờ: xà cao nhất trên cột cao nhất; cột không có xà thì treo sát đỉnh cột
   let flag;
   if (lmTop) flag = { x: lmTop.f.x, z: lmTop.I.yard.z - 0.05, span: Math.max(0.4, lmTop.I.yard.span * 0.85) };
@@ -346,6 +385,7 @@ export function buildModel(model, ship) {
     else flag = { x: xt, z: zt - 0.5, span: 0.45 };
   } else { const m1 = lights.find((l) => l.key === 'mast1'); flag = { x: m1.x, z: m1.z - 1, span: 0.45, auto: true }; }
   for (const a of Object.values(accs)) if (a.idx.length) items.push(a);
+  for (const a of new Set(Object.values(nacc))) if (a.idx.length) items.push(a);
   const ranges = {}; for (const r of rng) { const it = items.indexOf(r.acc); for (const id of r.ids) (ranges[id] || (ranges[id] = [])).push({ it, t0: r.t0, t1: r.t1 }); }
   // phần quay (radar): mỗi cái một khối riêng có tâm quay
   for (const m of movers) { if (!m.acc.idx.length) continue; m.acc.pivot = m.pivot; m.acc.spin = m.rpm; items.push(m.acc); (ranges[m.id] || (ranges[m.id] = [])).push({ it: items.length - 1, t0: 0, t1: m.acc.idx.length / 3 }); }

@@ -16,7 +16,7 @@ self.onmessage = async (e) => {
     if (m.mode === 'water') out = rebuildWater(m.model);
     else if (m.mode === 'tint') out = addImageLayers(assemble(m.tiles, m.W, m.H, m.TS), m.W, m.H, new Uint8Array(m.pal), m.model, m.du);
     else out = await buildDepthModel(m.tiles ? assemble(m.tiles, m.W, m.H, m.TS) : new Uint8Array(m.idx), m.W, m.H, new Uint8Array(m.pal), {
-      du: m.du, mpp: m.mpp, snd: m.snd, hts: m.hts, userHts: m.userHts, hc: m.hc,
+      du: m.du, mpp: m.mpp, snd: m.snd, hts: m.hts, userHts: m.userHts, userSnd: m.userSnd, hc: m.hc,
       onProgress: (f, s) => self.postMessage({ type: 'progress', f, s }), log: (s) => self.postMessage({ type: 'log', s }) });
     self.postMessage({ type: 'done', model: out }, [out.z.buffer, out.cl.buffer, out.edges.buffer, ...(out.tn ? [out.tn.buffer] : []), ...(out.iso ? [out.iso.off.buffer, out.iso.c.buffer, out.iso.a.buffer] : [])]);
   } catch (err) { self.postMessage({ type: 'error', msg: String((err && err.message) || err) }); }

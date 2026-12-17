@@ -3,13 +3,24 @@
 
 // ---------- bảng màu ----------
 // lớp nền: 0 chưa rõ (chữ, nét, ký hiệu), 1 nước, 2 bãi / rừng ngập (xanh lá), 3 đất (vàng, kể cả đường bình độ cam)
-export function paletteInfo(pal) {
+// ngưỡng «mực lõi» theo tờ: tờ quét nhạt (chữ xám, không có điểm ảnh nào tối hơn 80) thì nâng ngưỡng theo phân bố độ sáng
+// của nét xám trên cả tờ (lấy mẫu thưa) — để vẫn tách được chữ số. Tờ bình thường giữ 80.
+export function inkLevel(idx, pal) {
+  const cnt = new Float64Array(256); for (let i = 0; i < idx.length; i += 7) cnt[idx[i]]++;
+  const L = (i) => 0.299 * pal[i * 3] + 0.587 * pal[i * 3 + 1] + 0.114 * pal[i * 3 + 2], sat = (i) => Math.max(pal[i * 3], pal[i * 3 + 1], pal[i * 3 + 2]) - Math.min(pal[i * 3], pal[i * 3 + 1], pal[i * 3 + 2]);
+  const ent = []; let ns = 0, nc = 0;
+  for (let i = 0; i < 256; i++) { if (!cnt[i] || sat(i) >= 60) continue; const l = L(i); if (l >= 175) continue; ent.push([l, cnt[i]]); ns += cnt[i]; if (l < 80) nc += cnt[i]; }
+  if (!ns || nc >= 0.2 * ns) return 80;
+  ent.sort((a, b) => a[0] - b[0]); let acc = 0; for (const [l, c] of ent) { acc += c; if (acc >= 0.35 * ns) return Math.min(130, Math.max(80, l + 1)); }
+  return 80;
+}
+export function paletteInfo(pal, coreL = 80) {
   const n = 256, lum = new Float32Array(n), cls = new Uint8Array(n), core = new Uint8Array(n), soft = new Uint8Array(n),
     orange = new Uint8Array(n), white = new Uint8Array(n), dark = new Uint8Array(n), land = new Uint8Array(n), line = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     const r = pal[i * 3], g = pal[i * 3 + 1], b = pal[i * 3 + 2], L = 0.299 * r + 0.587 * g + 0.114 * b, sat = Math.max(r, g, b) - Math.min(r, g, b);
     lum[i] = L; dark[i] = Math.max(0, Math.min(255, Math.round(255 - L)));
-    core[i] = L < 80 && sat < 60 ? 1 : 0; soft[i] = L < 175 && sat < 70 ? 1 : 0;
+    core[i] = L < coreL && sat < 60 ? 1 : 0; soft[i] = L < 175 && sat < 70 ? 1 : 0;
     if (L > 185 && b >= 215) cls[i] = 1;
     else if (L > 185 && b < 215 && g > 235 && r < 225) cls[i] = 2;
     else if (L > 170 && b < 200 && r > 230) cls[i] = 3;

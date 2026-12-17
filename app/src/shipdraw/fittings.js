@@ -21,6 +21,13 @@ export const FIT_KINDS = {
   bollard: { g: 'Boong, neo, buộc', name: 'Cột bích', l: 0.9, w: 0.4, h: 0.55 },
   searchlight: { g: 'Đèn, còi', name: 'Đèn pha', l: 0.6, w: 0.5, h: 1.1 },
   horn: { g: 'Đèn, còi', name: 'Còi', l: 0.8, w: 0.35, h: 0.5 },
+  // đèn hàng hải (COLREG): góc chiếu cố định theo hướng mũi tàu (không xoay theo chi tiết); `nav` = loại đèn, tâm kính `lz` (phần chiều cao)
+  navmast: { g: 'Đèn, còi', name: 'Đèn cột (trắng 225°)', l: 0.3, w: 0.3, h: 0.5, nav: 'mast', lz: 0.55, tip: 'Trắng, chiếu 225° về phía trước (tới 22,5° sau chính ngang mỗi bên). Đặt trên trục dọc, đỉnh cột. Đèn trước nhất là đèn cột trước; tàu ≥ 50 m cần thêm đèn cột sau, cao hơn ≥ 4,5 m, cách ≥ nửa chiều dài tàu. Đèn mạn không đặt trước đèn cột trước' },
+  navport: { g: 'Đèn, còi', name: 'Đèn mạn trái (đỏ 112,5°)', l: 0.32, w: 0.24, h: 0.42, nav: 'sideP', mk: 'navstbd', lz: 0.5, tip: 'Đỏ, chiếu 112,5° từ thẳng mũi tới 22,5° sau chính ngang mạn trái; tấm chắn đen phía trong để mạn phải không thấy. Đặt ở mạn trái (cánh gà / vách buồng lái), không cao quá ¾ đèn cột trước' },
+  navstbd: { g: 'Đèn, còi', name: 'Đèn mạn phải (xanh 112,5°)', l: 0.32, w: 0.24, h: 0.42, nav: 'sideS', mk: 'navport', lz: 0.5, tip: 'Xanh, chiếu 112,5° từ thẳng mũi tới 22,5° sau chính ngang mạn phải; tấm chắn đen phía trong để mạn trái không thấy. Đặt ở mạn phải (cánh gà / vách buồng lái), không cao quá ¾ đèn cột trước' },
+  navstern: { g: 'Đèn, còi', name: 'Đèn lái (trắng 135°)', l: 0.28, w: 0.3, h: 0.45, nav: 'stern', lz: 0.55, tip: 'Trắng, chiếu 135° về phía lái (67,5° mỗi bên tính từ thẳng lái). Đặt sát lái, trên trục dọc' },
+  navanchor: { g: 'Đèn, còi', name: 'Đèn neo (trắng 360°)', l: 0.3, w: 0.3, h: 0.5, nav: 'anchor', lz: 0.55, tip: 'Trắng chiếu khắp vòng. Đèn trước nhất là đèn neo trước (phía mũi), đèn kia là đèn neo sau (phía lái); tàu ≥ 50 m cần cả hai, đèn trước cao hơn ≥ 4,5 m' },
+  navnuc: { g: 'Đèn, còi', name: '2 đèn đỏ mất chủ động (360°)', l: 0.3, w: 0.3, h: 2.4, nav: 'nuc', tip: 'Hai đèn đỏ chiếu khắp vòng trên một đường thẳng đứng; h = khoảng cách hai đèn + 0,4 m (tàu ≥ 20 m: hai đèn cách ≥ 2 m, đèn dưới cao ≥ 4 m trên thân tàu)' },
   ladder: { g: 'Cửa, thang', name: 'Cầu thang nghiêng', l: 2.4, w: 0.7, h: 2.5, tip: 'Chân thang ở điểm bấm, leo lên về phía trước (xoay để đổi hướng)' },
   funnel: { g: 'Ống khói, hàng hóa', name: 'Ống khói', l: 3.4, w: 2.0, h: 3.2, scale: true },
   turret: { g: 'Vũ khí', name: 'Tháp pháo', l: 3.2, w: 2.8, h: 1.8, scale: true, n: 1, bl: 4, tip: 'Nòng quay theo hướng xoay của chi tiết' },
@@ -63,9 +70,46 @@ export function fitDefaults(kind, L) {
   return o;
 }
 // đối xứng sang mạn kia
-export function mirrorFit(f) { const K = FIT_KINDS[f.kind] || {}, g = JSON.parse(JSON.stringify(f)); g.y = -f.y; g.rot = K.mir === 'v' ? 180 - (f.rot || 0) : -(f.rot || 0); return g; }
+export function mirrorFit(f) { const K = FIT_KINDS[f.kind] || {}, g = JSON.parse(JSON.stringify(f)); g.y = -f.y; g.rot = K.mir === 'v' ? 180 - (f.rot || 0) : -(f.rot || 0); if (K.mk) g.kind = K.mk; return g; }
+// tâm kính các đèn hàng hải của một chi tiết thư viện (hệ riêng u, v, w; đèn không xoay theo chi tiết) → [{ nav, u, v, w }]
+export function navPoints(f) {
+  const K = FIT_KINDS[f.kind]; if (!K || !K.nav) return [];
+  const g = Object.assign(fitDefaults(f.kind, 60), f), h = Math.max(0.1, +g.h || K.h);
+  if (K.nav === 'nuc') return [{ nav: 'nuc', u: 0, v: 0, w: h - 0.2 }, { nav: 'nuc', u: 0, v: 0, w: 0.2 }];
+  return [{ nav: K.nav, u: 0, v: 0, w: h * K.lz }];
+}
 
+function sideLantern(K, f, s) {
+  f.rot = 0; const D = K('dark'), C = K(s > 0 ? 'green' : 'red'), l = f.l, w = f.w, h = f.h, zc = h * 0.5;
+  box(D, 0, 0, zc, l, w * 0.7, h * 0.8);                                     // hộp đèn
+  box(C, l * 0.05, s * w * 0.36, zc, l * 0.8, 0.03, h * 0.45);               // kính mặt ngoài
+  box(C, l * 0.5, s * w * 0.12, zc, 0.03, w * 0.45, h * 0.45);               // kính mặt trước
+  box(D, l * 0.5 + 0.45, -s * w * 0.4, zc, l + 0.9, 0.025, h);               // tấm chắn trong, dài về trước 0,9 m
+  box(D, 0, 0, 0.02, l * 1.1, w * 1.1, 0.04);                                // đế
+}
+// thân đèn hàng hải: chân đế, kính màu, nắp; `aft` che nửa sau (đèn cột), `fwd` che nửa trước (đèn lái); kính cao bằng 40 % thân đèn
+function lantern(K, w, h, zc, col, mode) {
+  const D = K('dark'), L = K(col), r = w * 0.42, kh = h * 0.4;
+  cyl(D, [0, 0, 0], [0, 0, zc - kh / 2], r * 0.45, r * 0.55, 10);
+  cyl(D, [0, 0, zc - kh / 2 - 0.03], [0, 0, zc - kh / 2], r * 1.1, r * 1.1, 14);
+  cyl(L, [0, 0, zc - kh / 2], [0, 0, zc + kh / 2], r, r, 16);
+  cyl(D, [0, 0, zc + kh / 2], [0, 0, zc + kh / 2 + 0.04], r * 1.1, r * 1.1, 14); cyl(D, [0, 0, zc + kh / 2 + 0.04], [0, 0, zc + kh / 2 + 0.07], r * 0.4, 0.01, 10);
+  // vỏ che phía không chiếu: đèn cột che 135° phía sau, đèn lái che 225° phía trước
+  if (mode === 'aft') box(D, -r * 0.62, 0, zc, r * 0.7, r * 2.2, kh);
+  if (mode === 'fwd') box(D, r * 0.38, 0, zc, r * 1.3, r * 2.2, kh);
+}
 const B = {
+  navmast(K, f) { f.rot = 0; lantern(K, f.w, f.h, f.h * 0.55, 'white', 'aft'); },
+  navstern(K, f) { f.rot = 0; lantern(K, f.w, f.h, f.h * 0.55, 'white', 'fwd'); },
+  navanchor(K, f) { f.rot = 0; lantern(K, f.w, f.h, f.h * 0.55, f.col === 'red' ? 'red' : 'white'); },
+  navnuc(K, f) {
+    f.rot = 0; const D = K('dark'), h = f.h, w = f.w;
+    cyl(D, [0, -w * 0.6, 0], [0, -w * 0.6, h + 0.05], 0.025, 0.025, 6);
+    for (const zc of [h - 0.2, 0.2]) { box(D, 0, -w * 0.35, zc - 0.13, 0.05, w * 0.5, 0.03); cyl(K('red'), [0, 0, zc - 0.11], [0, 0, zc + 0.11], w * 0.38, w * 0.38, 14); cyl(D, [0, 0, zc + 0.11], [0, 0, zc + 0.14], w * 0.45, w * 0.45, 14); cyl(D, [0, 0, zc - 0.14], [0, 0, zc - 0.11], w * 0.45, w * 0.45, 14); }
+  },
+  // đèn mạn: hộp đèn, kính màu mặt ngoài + mặt trước, tấm chắn đen phía trong kéo về trước (cắt ánh sáng qua mũi)
+  navport(K, f) { sideLantern(K, f, -1); },
+  navstbd(K, f) { sideLantern(K, f, 1); },
   latmast(K, f, I) {
     const h = f.h, wb = f.w, wt = Math.max(0.3, wb * 0.3), A = K('white'), rb = clamp(wb * 0.035, 0.035, 0.09), rd = rb * 0.55;
     const half = (t) => (wb + (wt - wb) * t) / 2, S4 = [[1, 1], [-1, 1], [-1, -1], [1, -1]], C = (t, k) => { const a = half(t); return [S4[k][0] * a, S4[k][1] * a, h * t]; };
