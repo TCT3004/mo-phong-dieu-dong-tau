@@ -1,6 +1,7 @@
 // Tab 1 (tàu), tab 2 (hải đồ), tab 4 (môi trường & kịch bản), cài đặt.
 import { uiAlert, uiConfirm, uiPrompt } from './dialog.js';
-import { A, $, $$, num, esc, LS, DB, saveShip, saveEnv, saveSet, saveObjs, loadObjs, rebuildModel, startPos, pad3 } from './app.js';
+import { A, $, $$, num, esc, LS, DB, saveShip, saveEnv, saveSet, saveObjs, loadObjs, rebuildModel, startPos, pad3, saveTide, exDate, exDateStr, daySec0 } from './app.js';
+import { validTide, mergeTide, tideMonths, tideHeight, portMix, eventsBetween, tideState, localMin, hhmm } from './tide.js';
 import { defaultShip, turningDiameter, sanity, propRot, PROP_NAMES, KN } from './physics.js';
 import { fmtLL } from './kap.js';
 import { fmtDist, legsLL, fmtLat, fmtLon, parseCoord, parseLatLon, pad3 as p3 } from './nav.js';
@@ -317,7 +318,8 @@ export function initChart() {
   });
   $('#chartSide').addEventListener('change', async (e) => {
     if (e.target.id !== 'objImp' || !e.target.files.length) return; const f = e.target.files[0]; e.target.value = '';
-    try { const F = JSON.parse(await f.text()), fl = F && F.loai === 'doi-tuong-hai-do' ? await fleetFromFile(F) : { added: 0, same: 0 }; const n = mergePlacesFile(A.W, F); selObj = null; objsChanged();
+    try { const F = JSON.parse(await f.text()); if (F && F.loai === 'thuy-trieu') { await importTide(F, f.name); return; }
+      const fl = F && F.loai === 'doi-tuong-hai-do' ? await fleetFromFile(F) : { added: 0, same: 0 }; const n = mergePlacesFile(A.W, F); selObj = null; objsChanged();
       // kho tàu tab 1 điền lại ngay (tàu mới dùng được luôn, không phải mở lại app)
       const ft = fl.added || fl.same ? ` Kho tàu: thêm ${fl.added} tàu mới${fl.same ? `, ${fl.same} tàu đã có sẵn (giữ tàu trong kho)` : ''}.` : '';
       await refreshFleetCard(fl.added ? `Đã thêm ${fl.added} tàu từ file ${f.name} — chọn ở ô «Loại tàu» → «Tên tàu».` : '');
@@ -417,18 +419,21 @@ export function initEnv() {
   const e = A.env, sp = startPos(), W = A.W, rnd = e.wxMode === 'random', FS = 'border:0;padding:0;margin:0;min-width:0;';
   const stepsO = [['f4', 'Tiến max'], ['f3', 'Tiến 3'], ['f2', 'Tiến 2'], ['f1', 'Tiến 1'], ['st', 'Dừng máy']];
   $('#p-env').innerHTML = `<div class="flex" style="align-items:flex-start">
-  <section class="card" style="flex:1 1 280px;max-width:340px"><h2>Kịch bản bài tập</h2><div class="col" style="gap:8px">${fld('name', 'Tên bài tập', '', e.name, 'data-t="1"')}${fld('startTime', 'Giờ bắt đầu (giờ:phút)', '', e.startTime, 'data-t="1"')}
+  <section class="card" style="flex:1 1 280px;max-width:340px"><h2>Kịch bản bài tập</h2><div class="col" style="gap:8px">${fld('name', 'Tên bài tập', '', e.name, 'data-t="1"')}<div class="flex" style="gap:8px">${fld('startDate', 'Ngày bài tập', '', exDateStr().split('-').reverse().join('/'), 'data-t="1" placeholder="ngày/tháng/năm" title="Gõ ngày/tháng/năm, vd. 10/12/2026 — để trống là hôm nay"')}${fld('startTime', 'Giờ bắt đầu (giờ:phút)', '', e.startTime, 'data-t="1"')}</div>
   <div class="fld"><span class="lbl">Vị trí xuất phát</span><div class="mono" style="padding:7px 8px;border:1px solid #33444F;border-radius:6px;background:#0D151A">${W.start ? fmtLL(...toLL(sp.x, sp.y)) + (W.chartAt(sp.x, sp.y) ? '' : ' (ngoài vùng hải đồ)') : W.hasCharts() ? 'Chưa chọn' : 'Biển trống (chưa nạp hải đồ)'}</div></div>
   <button class="btn sm" id="pickStart">Chọn vị trí trên hải đồ (tab 2)</button>
   ${(W.objs.starts || []).length ? sel('startPre', 'Vị trí có sẵn', [['', '— chọn để dùng —'], ...W.objs.starts.map((q, i) => [String(i), q.name])], '') : ''}
   <div class="flex" style="gap:6px;align-items:flex-end">${fld('startName', 'Lưu vị trí đang chọn với tên', '', '', 'data-t="1" placeholder="vd. Ngoài phao số 0"')}<button class="btn sm" id="saveStart" ${W.start ? '' : 'disabled'}>Lưu</button></div>
   ${fld('startHdg', 'Hướng ban đầu', '°', num(sp.hdg, 0))}${fld('startKn', 'Tốc độ ban đầu', 'hl/h', e.startKn)}${sel('startStep', 'Máy ban đầu', stepsO, e.startStep)}
   <button class="btn pri" id="goBtn" style="min-height:42px">Bắt đầu bài tập →</button><div class="muted">Bắt đầu bài mới sẽ lưu bài đang chạy vào tab Xem lại.</div></div></section>
-  <section class="card" style="flex:999 1 520px"><h2>Thủy triều — độ cao từng giờ (m, so với số 0 hải đồ)</h2>
+  <section class="card" style="flex:999 1 520px"><h2>Thủy triều (m, so với số 0 hải đồ)</h2>
+  <div class="flex" style="gap:8px;align-items:center;flex-wrap:wrap"><div style="flex:1 1 260px">${tideInfoH()}</div>
+  <label class="btn sm" style="display:inline-flex;align-items:center">Nhập file thủy triều…<input type="file" id="tideIn" accept=".json,application/json" hidden></label>${A.tide ? '<button class="btn sm" id="tideDel">Xóa bảng</button>' : ''}</div>
+  <div id="tideStat" style="margin-top:8px"></div>
+  <canvas id="tideCv" style="width:100%;height:170px;margin-top:8px;display:block"></canvas>
+  <details id="tideMan" style="margin-top:8px"><summary style="cursor:pointer">Triều nhập tay — app dùng khi chưa có bảng thủy triều cho ngày bài tập</summary><div style="margin-top:8px">
   <div class="grid" style="grid-template-columns:repeat(12,minmax(0,1fr));gap:5px">${e.tide.map((v, i) => `<div><div class="muted mono" style="font-size:10px">${String(i).padStart(2, '0')}h</div><input class="cell mono" data-tide="${i}" value="${v}" aria-label="Độ cao triều lúc ${i} giờ"></div>`).join('')}</div>
-  <div class="flex" style="margin-top:10px;align-items:flex-end;gap:8px"><div class="muted" style="flex:1 1 100%">Hoặc nhập nước lớn / nước ròng để app tự điền 24 giờ:</div>${fld('hwT', 'Giờ nước lớn', 'h', 15.5)}${fld('hwH', 'Cao nước lớn', 'm', 3.4)}${fld('lwT', 'Giờ nước ròng', 'h', 3)}${fld('lwH', 'Cao nước ròng', 'm', 0.5)}<button class="btn sm" id="tideGen">Điền bảng</button></div>
-  <canvas id="tideCv" style="width:100%;height:170px;margin-top:10px;display:block"></canvas>
-  <div class="muted" style="margin-top:6px">Bản đầu: nhập số bằng tay (gõ hoặc dán). Tự đọc bảng thủy triều từ ảnh / PDF sẽ có ở bản sau.</div></section>
+  <div class="flex" style="margin-top:10px;align-items:flex-end;gap:8px"><div class="muted" style="flex:1 1 100%">Hoặc nhập nước lớn / nước ròng để app tự điền 24 giờ:</div>${fld('hwT', 'Giờ nước lớn', 'h', 15.5)}${fld('hwH', 'Cao nước lớn', 'm', 3.4)}${fld('lwT', 'Giờ nước ròng', 'h', 3)}${fld('lwH', 'Cao nước ròng', 'm', 0.5)}<button class="btn sm" id="tideGen">Điền bảng</button></div></div></details></section>
   <div class="col" style="flex:1 1 280px;max-width:340px"><section class="card"><h2>Thời tiết</h2><div class="seg" id="wxSeg" style="display:flex">${[['manual', 'Tự chỉnh'], ['random', 'Ngẫu nhiên']].map((o) => `<button data-wx="${o[0]}" class="${(e.wxMode || 'manual') === o[0] ? 'on' : ''}" style="flex:1">${o[1]}</button>`).join('')}</div>
   ${rnd ? `<div style="margin-top:8px">${sel('wxStart', 'Bắt đầu với', [['', 'Tùy app'], ['nang', 'Nắng'], ['may', 'Nhiều mây'], ['mua', 'Mưa'], ['giong', 'Mưa giông'], ['suong', 'Sương mù']], e.wxStart || '')}</div><div class="muted" style="margin-top:6px">App tự đổi gió, sóng, mưa, tầm nhìn trong lúc chạy bài: nắng có thể chuyển mây, mưa, giông bão; sáng sớm hay có sương mù, chiều hay có giông. Ngày / đêm vẫn theo đúng giờ. Thời tiết đang có hiện ở tab 3.</div>` : '<div class="muted" style="margin-top:6px">Tự nhập gió, sóng, tầm nhìn ở dưới. Chọn «Ngẫu nhiên» để app tự lo thời tiết, đổi dần theo thời gian chạy bài.</div>'}
   <div class="lbl" style="margin-top:10px">Ánh sáng</div><div class="seg" id="lightSeg" style="display:flex;margin-top:4px">${[['auto', 'Theo giờ'], ['day', 'Ngày'], ['dusk', 'Hoàng hôn'], ['night', 'Đêm']].map((o) => `<button data-light="${o[0]}" class="${(e.light || 'auto') === o[0] ? 'on' : ''}" style="flex:1">${o[1]}</button>`).join('')}</div>
@@ -444,11 +449,19 @@ export function initEnv() {
   const el = $('#p-env');
   el.onchange = (ev) => {
     const t = ev.target, k = t.dataset.k;
-    if (t.dataset.tide !== undefined) { e.tide[+t.dataset.tide] = num(t.value, 0); saveEnv(); drawTide(); return; }
+    if (t.dataset.tide !== undefined) { e.tide[+t.dataset.tide] = num(t.value, 0); saveEnv(); refreshTide(); return; }
     if (t.id === 'windVary') { e.windVary = t.checked; saveEnv(); return; }
     if (!k || ['hwT', 'hwH', 'lwT', 'lwH'].includes(k)) return;
     if (k === 'wxStart') { e.wxStart = t.value; saveEnv(); wxApply(); return; }
     if (k === 'startName') return;
+    if (k === 'startDate') {
+      // ngày/tháng/năm (dấu / . - đều được); để trống = hôm nay; lưu dạng năm-tháng-ngày
+      const m = /^\s*(\d{1,2})\s*[/.-]\s*(\d{1,2})\s*[/.-]\s*(\d{4})\s*$/.exec(t.value), ok = m && +m[2] >= 1 && +m[2] <= 12 && +m[1] >= 1 && +m[1] <= new Date(Date.UTC(+m[3], +m[2], 0)).getUTCDate();
+      if (t.value.trim() && !ok) uiAlert('Ngày bài tập gõ theo ngày/tháng/năm, ví dụ 10/12/2026.');
+      else e.startDate = ok ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
+      t.value = exDateStr().split('-').reverse().join('/'); saveEnv(); refreshTide(); return;
+    }
+    if (k === 'startTime') { e[k] = t.value; saveEnv(); refreshTide(); return; }
     if (k === 'startPre') { const q = (W.objs.starts || [])[+t.value]; if (!q || t.value === '') return; W.start = { x: q.x, y: q.y, hdg: q.hdg || 0 }; saveObjs(); if (A.sim && A.sim.t < 2 && A.hooks.resetToStart) A.hooks.resetToStart(false); initEnv(); return; }
     if (k === 'waveL') { e.waveL = Math.max(5, Math.min(600, num(t.value, envWaveL(e)))); saveEnv(); initEnv(); return; }
     if (k === 'startHdg') { A.W.start = Object.assign({}, startPos(), { hdg: ((num(t.value, 0) % 360) + 360) % 360 }); saveObjs(); if (A.sim && A.sim.t < 2 && A.hooks.resetToStart) A.hooks.resetToStart(false); return; }
@@ -476,15 +489,57 @@ export function initEnv() {
   $('#saveStart').onclick = () => { const nm = $('#f_startName').value.trim(); if (!nm || !W.start) { $('#f_startName').focus(); return; } const st = W.objs.starts || (W.objs.starts = []), q = { name: nm, x: W.start.x, y: W.start.y, hdg: W.start.hdg || 0 }, i = st.findIndex((o) => o.name === nm); if (i >= 0) st[i] = q; else st.push(q); saveObjs(); initEnv(); };
   $('#pickStart').onclick = () => { tool = 'start'; A.hooks.go('chart'); $$('#toolBtns button').forEach((b) => b.classList.toggle('pri', b.dataset.tool === 'start')); $('#chartHint').textContent = HINT.start; };
   $('#goBtn').onclick = () => A.hooks.startScenario();
-  drawTide();
+  $('#tideIn').onchange = async (ev) => { const f = ev.target.files[0]; ev.target.value = ''; if (!f) return; try { await importTide(JSON.parse(await f.text()), f.name); } catch (err) { uiAlert('Không mở được file: ' + err.message); } };
+  if ($('#tideDel')) $('#tideDel').onclick = async () => { if (!(await uiConfirm('Xóa bảng thủy triều đã nhập? App sẽ dùng triều nhập tay cho tới khi nhập lại file.'))) return; A.tide = null; saveTide(); initEnv(); };
+  refreshTide();
 }
-function drawTide() {
+// ---------- thủy triều theo bảng ----------
+const fmtYM = (ym) => ym.slice(5) + '/' + ym.slice(0, 4);
+const fm1 = (v) => v.toFixed(1).replace('.', ',');
+function tideInfoH() {
+  const T = A.tide; if (!T) return 'Chưa nhập bảng thủy triều. Nhập file thủy triều (.json) thì app tự tính triều theo ngày, giờ và chỗ tàu đang ở (pha hai cảng gần nhất trong bảng).';
+  return `Bảng thủy triều: <b>${esc(T.tram ? T.tram.ten : '?')}</b>${(T.cang || []).length ? ` + ${T.cang.length} cảng phụ` : ''} · có tháng ${tideMonths(T).map(fmtYM).join(', ')}`;
+}
+// nhập file thủy triều (tab 4, hoặc mở nhầm ở «Mở từ file…» tab 2): tháng trùng thì thay bằng bản mới
+export async function importTide(F, name) {
+  const err = validTide(F); if (err) { uiAlert('Không nhập được ' + name + ': ' + err + '.'); return false; }
+  const old = tideMonths(A.tide), add = tideMonths(F), rep = add.filter((m) => old.includes(m));
+  A.tide = mergeTide(A.tide, F); saveTide(); initEnv();
+  uiAlert(`Đã nhập ${name}: ${add.length} tháng (${add.map(fmtYM).join(', ')})${rep.length ? `, thay số liệu cũ của tháng ${rep.map(fmtYM).join(', ')}` : ''}${(F.cang || []).length ? `, ${F.cang.length} cảng phụ` : ''}. Bảng thủy triều của app có: ${tideMonths(A.tide).map(fmtYM).join(', ')}. Xem đồ thị triều ở tab 4.`);
+  return true;
+}
+// triều theo bảng cho ngày bài tập tại vị trí xuất phát: { T, base (phút địa phương 0 giờ), mix } hoặc null nếu tháng đó chưa có số liệu
+function tideDay() {
+  const T = A.tide, [y, m, d] = exDate(), ym = y + '-' + String(m).padStart(2, '0'); if (!T || !T.thang || !T.thang[ym]) return null;
+  const sp = startPos(), [la, lo] = toLL(sp.x, sp.y), mix = portMix(T, la, lo), base = localMin(y, m, d);
+  return tideHeight(T, base + 720, 0, 0, mix) === null ? null : { T, base, mix, ym };
+}
+function refreshTide() {
+  const el = $('#tideStat'); if (!el) return; const D = tideDay(), [y, m, d] = exDate(), dd = `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
+  if (D) {
+    const mixT = D.mix.length > 1 ? D.mix.map((q) => `${esc(q.p.ten)} ${Math.round(q.w * 100)} % (${fm1(q.d)} km)`).join(' · ') : `${esc(D.mix[0].p.ten)} (${fm1(D.mix[0].d)} km)`;
+    const ev = eventsBetween(D.T, D.base, D.base + 1440, 0, 0, D.mix).map((q) => `${q.k} ${hhmm(q.t)} <b>${fm1(q.h)} m</b>`).join(' · ') || '—';
+    const st = tideState(D.T, D.base + daySec0() / 60, 0, 0, D.mix);
+    el.innerHTML = `<div>Ngày ${dd}, vị trí xuất phát: theo ${D.mix.length > 1 ? 'pha ' : ''}${mixT}</div><div class="mono" style="margin-top:3px">${ev}</div>` +
+      (st ? `<div style="margin-top:3px">Lúc bắt đầu ${esc(A.env.startTime || '')}: <b>${fm1(st.h)} m</b>, ${st.rising ? 'đang lên' : 'đang xuống'}. Khi chạy, app tính triều theo giờ bài và chỗ tàu đang ở.</div>` : '');
+  } else el.innerHTML = `<div style="color:#FFB547">Chưa có số liệu triều tháng ${String(m).padStart(2, '0')}/${y} — app dùng triều nhập tay bên dưới.</div>`;
+  const dm = $('#tideMan'); if (dm) dm.open = !D;
+  drawTide(D);
+}
+function drawTide(D) {
   const c = $('#tideCv'); if (!c) return; const w = c.width = c.clientWidth || 600, h = c.height = 170, g = c.getContext('2d'), e = A.env;
-  const mx = Math.max(4, Math.ceil(Math.max(...e.tide.map((v) => num(v, 0))))), X = (t) => 34 + (w - 44) * t / 24, Y = (m) => h - 22 - (h - 34) * m / mx;
+  const val = D ? (t) => tideHeight(D.T, D.base + t * 60, 0, 0, D.mix) : (t) => tideAt(e, t * 3600), pts = [];
+  for (let i = 0; i <= 240; i++) { const v = val(i / 10); pts.push(v === null ? NaN : v); }
+  const mx = Math.max(4, Math.ceil(Math.max(...pts.filter((v) => v === v)))), X = (t) => 34 + (w - 44) * t / 24, Y = (m) => h - 22 - (h - 34) * m / mx;
   g.clearRect(0, 0, w, h); g.font = '10px Consolas'; g.fillStyle = '#8FA3B0'; g.strokeStyle = '#22303A'; g.lineWidth = 1;
   for (let m = 0; m <= mx; m++) { g.beginPath(); g.moveTo(X(0), Y(m)); g.lineTo(X(24), Y(m)); g.stroke(); g.fillText(m + ' m', 4, Y(m) + 3); }
   for (let t = 0; t <= 24; t += 6) g.fillText(String(t).padStart(2, '0') + 'h', X(t) - 8, h - 6);
-  g.strokeStyle = '#5CD6FF'; g.lineWidth = 2; g.beginPath(); for (let i = 0; i <= 240; i++) { const t = i / 10, y = Y(tideAt(e, t * 3600)); if (i) g.lineTo(X(t), y); else g.moveTo(X(t), y); } g.stroke();
+  g.strokeStyle = '#5CD6FF'; g.lineWidth = 2; g.beginPath(); let pen = false; pts.forEach((v, i) => { if (v !== v) { pen = false; return; } if (pen) g.lineTo(X(i / 10), Y(v)); else g.moveTo(X(i / 10), Y(v)); pen = true; }); g.stroke();
+  // nước lớn / nước ròng trong ngày (theo bảng)
+  if (D) for (const q of eventsBetween(D.T, D.base, D.base + 1440, 0, 0, D.mix)) {
+    const x = X((q.t - D.base) / 60), y = Y(q.h); g.fillStyle = '#5CD6FF'; g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill();
+    g.fillStyle = '#E6EEF2'; const tx = `${q.k} ${hhmm(q.t)} ${fm1(q.h)}`; g.fillText(tx, Math.max(36, Math.min(w - 4 - g.measureText(tx).width, x - g.measureText(tx).width / 2)), q.k === 'NL' ? Math.max(10, y - 7) : Math.min(h - 26, y + 14));
+  }
   const m = /^(\d{1,2}):(\d{2})/.exec(e.startTime || ''); if (m) { const t = +m[1] + m[2] / 60; g.strokeStyle = '#FFB547'; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(X(t), 8); g.lineTo(X(t), h - 22); g.stroke(); g.setLineDash([]); g.fillStyle = '#FFB547'; g.fillText('Bắt đầu ' + e.startTime, Math.min(w - 90, X(t) + 4), 14); }
 }
 

@@ -6,6 +6,7 @@ import { Traffic } from './traffic.js';
 import { TPL } from './fleet_tpl.js';
 import { Weather } from './weather.js';
 import { loadPlaces, placesToWorld, savePlaces } from './places.js';
+import { tideState, portMix, localMin, parseDate, cleanTide } from './tide.js';
 
 export const $ = (s, r) => (r || document).querySelector(s);
 export const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -34,7 +35,8 @@ function mergeShip(saved) {
 export const A = {
   p: mergeShip(LS.get('mp_ship')), env: Object.assign(defaultEnv(), LS.get('mp_env') || {}),
   set: Object.assign({ quality: 'high', volMaster: 80, volEngine: 60, volBell: 90, headUp: false, uiScale: 'auto', volEnv: 70, rollSpeed: 4 }, LS.get('mp_set') || {}),
-  W: new World(), M: null, sim: null, tab: 'run', sessions: [], hooks: {}
+  W: new World(), M: null, sim: null, tab: 'run', sessions: [], hooks: {},
+  tide: LS.get('mp_tide', null) // bảng thủy triều đã nhập (`tide.js`), null = chưa có
 };
 export function saveShip() { LS.set('mp_ship', A.p); }
 export function saveEnv() { LS.set('mp_env', A.env); }
@@ -53,6 +55,18 @@ export function startPos() {
   const W = A.W; if (W.start) return W.start;
   return { x: 0, y: 0, hdg: 0 };
 }
+export function saveTide() { LS.set('mp_tide', cleanTide(A.tide)); }
+// ngày bài tập [năm, tháng, ngày]: tab 4 «Ngày bài tập», để trống = hôm nay
+export function exDate() { const p = parseDate(A.env.startDate); if (p) return p; const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()]; }
+export const exDateStr = () => exDate().map((v, i) => String(v).padStart(i ? 2 : 4, '0')).join('-');
+// phút địa phương (tide.js) lúc 0 giờ ngày bài tập; giờ bài qua nửa đêm thì sang ngày sau
+export const dayBase = () => localMin(...exDate());
+// triều theo bảng tại (x, y) mét thế giới: pha hai cảng gần nhất (cặp cảng tính lại mỗi 10 s giờ bài); `hold.base` = ngày của bài đang chạy; null nếu chưa có số liệu lúc đó
+export function tableTide(x, y, daySec, hold) {
+  const T = A.tide; if (!T) return null; hold = hold || {};
+  if (!hold.mix || !(daySec - hold.at < 10 && daySec >= hold.at)) { const [la, lo] = toLL(x, y); hold.mix = portMix(T, la, lo); hold.at = daySec; }
+  return tideState(T, (hold.base === undefined ? dayBase() : hold.base) + daySec / 60, 0, 0, hold.mix);
+}
 export function daySec0() { const m = /^(\d{1,2}):(\d{2})/.exec(A.env.startTime || ''); return m ? (+m[1]) * 3600 + (+m[2]) * 60 : 6.5 * 3600; }
 
 export function newSim() {
@@ -69,7 +83,7 @@ export function newSim() {
     S, t: 0, day0: daySec0(), running: false, speed: 1, steps: new Array(M.nE).fill(st),
     helm: { mode: 'steady', ord: 0, target: Math.round(num(sp.hdg, 0)) % 360, steer: 'hand', my: 'Giữ hướng ' + pad3(num(sp.hdg, 0)) + '°', rep: 'Giữ hướng ' + pad3(num(sp.hdg, 0)) + ', rõ!' },
     anchors: makeAnchors(M), lines: makeLines(M), selLine: 'hl', lights, alarm: false, bellUntil: -1,
-    log: [], rec: [], info: {}, wx, wxSeed, e: envAt(A.env, daySec0(), 0, wx), aground: false, bank: [1e4, 1e4], ukc: 99, h: 99, sq: 0, hC: 0,
+    log: [], rec: [], info: {}, wx, wxSeed, tHold: { base: dayBase() }, e: envAt(A.env, daySec0(), 0, wx, tableTide(sp.x, sp.y, daySec0(), { base: dayBase() })), aground: false, bank: [1e4, 1e4], ukc: 99, h: 99, sq: 0, hC: 0,
     started: new Date().toISOString(), track: [], frame: { lat0: CS.frame.lat0, lon0: CS.frame.lon0 }
   };
   // tàu khác chạy trên luồng (tab 4: mật độ, loại tàu); mỗi bài một hạt giống mới
@@ -153,7 +167,7 @@ export function helmCmd() {
 export function substep() {
   const s = A.sim, S = s.S, M = A.M, W = A.W;
   if (s.wx) s.wx.step(DT);
-  const e = s.e = envAt(A.env, s.day0 + s.t, s.t, s.wx); if (A.env.fogOn) e.vis = 550;
+  const e = s.e = envAt(A.env, s.day0 + s.t, s.t, s.wx, tableTide(S.x, S.y, s.day0 + s.t, s.tHold || (s.tHold = {}))); if (A.env.fogOn) e.vis = 550;
   const L = M.L, pts = [[0, 0], [0.45 * L, 0], [-0.45 * L, 0]];
   let hC = 1e9; for (const p of pts) { const [wx, wy] = body2w(S, p[0], p[1]); hC = Math.min(hC, W.depthAt(wx, wy)); }
   const h = hC + e.tide; s.hC = hC; s.h = h;

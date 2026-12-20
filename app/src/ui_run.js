@@ -8,6 +8,14 @@ import { drawOverlay } from './ui_setup.js';
 import { Radar, RANGES } from './radar.js';
 import { NM, fmtDist, brgDeg, trackRoute } from './nav.js';
 import { TR_KINDS } from './traffic.js';
+import { hhmm } from './tide.js';
+// ô THỦY TRIỀU: mực nước + mũi tên lên / xuống, dòng dưới là con nước kế tiếp (theo bảng); tháng chưa có bảng thì ghi «Chưa có số liệu» (rê chuột xem đủ câu) và dùng triều nhập tay ở tab 4
+const fm1 = (v) => v.toFixed(1).replace('.', ',');
+function tideSub(e) { const t = e.tt; if (!t) return 'Chưa có số liệu'; return t.next ? t.next.k + ' ' + hhmm(t.next.t) + ' · ' + fm1(t.next.h) + ' m' : e.rising ? 'Đang lên' : 'Đang xuống'; }
+function tideTip(e) {
+  const t = e.tt; if (!t) return 'Chưa có số liệu triều tháng này — app dùng triều nhập tay ở tab 4 (' + (e.rising ? 'đang lên' : 'đang xuống') + '). Nhập file thủy triều ở tab 4.';
+  return (e.rising ? 'Đang lên' : 'Đang xuống') + ' — theo bảng thủy triều: ' + t.mix.map((q) => q.p.ten + (t.mix.length > 1 ? ' ' + Math.round(q.w * 100) + ' %' : '')).join(' · ') + (t.prev ? '. Con nước trước: ' + t.prev.k + ' ' + hhmm(t.prev.t) + ' ' + fm1(t.prev.h) + ' m' : '') + (t.next ? '. Kế tiếp: ' + t.next.k + ' ' + hhmm(t.next.t) + ' ' + fm1(t.next.h) + ' m' : '');
+}
 
 let mini = null, radar = null, mapScale = 4, panel = 'day', lastLog = -1, built = '', telLink = true;
 const mapOff = { x: 0, y: 0 }, routeSt = {}, telDrag = {};
@@ -292,8 +300,8 @@ export function uiTick() {
   set('iHc', s.hC.toFixed(1)); set('iTide', e.tide.toFixed(1)); set('iSq', s.sq.toFixed(2));
   // môi trường
   const arrow = (deg) => `<svg width="12" height="12" viewBox="0 0 20 20" aria-hidden="true" style="vertical-align:-1px"><g transform="rotate(${deg.toFixed(0)} 10 10)"><path d="M10 2L10 18M10 2L5 8M10 2L15 8" stroke="#5CD6FF" stroke-width="2.4" fill="none" stroke-linecap="round"/></g></svg>`;
-  const box = (t, v, sub) => `<div><div class="lb">${t}</div><div class="mono" style="font-size:13px;font-weight:600">${v}</div><div class="muted" style="font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${sub}</div></div>`;
-  const envH = box('GIÓ THẬT', arrow(e.wDir + 180) + ' ' + pad3(e.wDir) + '°', e.wKn.toFixed(0) + ' hl/h · thổi từ') + box('DÒNG CHẢY', arrow(e.cDir) + ' ' + pad3(e.cDir) + '°', e.cKn.toFixed(1) + ' hl/h · chảy về') + box('THỦY TRIỀU', '+' + e.tide.toFixed(1) + ' m', e.rising ? 'Đang lên' : 'Đang xuống') + box('SÓNG', e.waveH.toFixed(1).replace('.', ',') + ' m', 'từ ' + pad3(Math.round(e.waveD / D2R) % 360) + '° · ' + Math.round(e.waveL) + ' m') + box('TẦM NHÌN', (e.vis / 1852).toFixed(1).replace('.', ',') + ' Hl', A.env.fogOn ? 'sương mù dày (tab 4)' : e.wx ? (e.wx.from ? e.wx.from + ' → ' : '') + e.wx.name : 'theo kịch bản') + box('GIỜ', clock(s.day0 + s.t).slice(0, 5), s.running ? 'đang chạy ×' + s.speed : 'TẠM DỪNG');
+  const box = (t, v, sub, tip) => `<div${tip ? ` title="${esc(tip)}"` : ''}><div class="lb">${t}</div><div class="mono" style="font-size:13px;font-weight:600">${v}</div><div class="muted" style="font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${sub}</div></div>`;
+  const envH = box('GIÓ THẬT', arrow(e.wDir + 180) + ' ' + pad3(e.wDir) + '°', e.wKn.toFixed(0) + ' hl/h · thổi từ') + box('DÒNG CHẢY', arrow(e.cDir) + ' ' + pad3(e.cDir) + '°', e.cKn.toFixed(1) + ' hl/h · chảy về') + box('THỦY TRIỀU', '+' + e.tide.toFixed(1).replace('.', ',') + ' m ' + (e.rising ? '↑' : '↓'), tideSub(e), tideTip(e)) + box('SÓNG', e.waveH.toFixed(1).replace('.', ',') + ' m', 'từ ' + pad3(Math.round(e.waveD / D2R) % 360) + '° · ' + Math.round(e.waveL) + ' m') + box('TẦM NHÌN', (e.vis / 1852).toFixed(1).replace('.', ',') + ' Hl', A.env.fogOn ? 'sương mù dày (tab 4)' : e.wx ? (e.wx.from ? e.wx.from + ' → ' : '') + e.wx.name : 'theo kịch bản') + box('GIỜ', clock(s.day0 + s.t).slice(0, 5), s.running ? 'đang chạy ×' + s.speed : 'TẠM DỪNG');
   const eb = $('#envBox'); if (eb._h !== envH) { eb._h = envH; eb.innerHTML = envH; }
   // banner
   const bn = $('#banner'); let bt = '', cls = 'bad';
