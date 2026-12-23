@@ -89,13 +89,13 @@ export function accMesh(THREE, acc, pivot, T) {
 // opt.shadows: đổ bóng và nhận bóng
 export function modelGroup(THREE, geom, opt = {}) {
   const g = new THREE.Group(), T = geom.dims.T, roof = geom.roofDeck !== false && geom.colors ? geom.colors.deck : null;
-  g.userData.spin = []; g.userData.anchors = [];
+  g.userData.spin = []; g.userData.anchors = []; g.userData.steer = [];
   const built = geom.items.map((it) => { const piv = it.pivot ? [it.pivot[1], it.pivot[2] - T, -it.pivot[0]] : null; return { it, piv, r: creased(it, T, it.crease || (it.tag === 'hullside' ? 42 : 34), it.tag === 'roof' ? roof : null, piv) }; });
   for (const { it, piv, r } of built) {
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(r.pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(r.nor, 3));
     if (r.col) geo.setAttribute('color', new THREE.BufferAttribute(r.col, 3)); if (r.win) geo.setAttribute('aWin', new THREE.BufferAttribute(r.win, 2));
     const metal = it.col === 0x3a3f44, mesh = new THREE.Mesh(geo, shipMat(THREE, { color: r.col ? 0xffffff : it.col, vc: !!r.col, side: opt.inside && it.flat ? THREE.FrontSide : THREE.DoubleSide, win: !!r.win, rough: metal ? 0.45 : it.tag === 'deck' ? 0.85 : 0.68, metal: metal ? 0.5 : 0.04 }));
-    if (piv) { mesh.position.set(piv[0], piv[1], piv[2]); if (it.spin) { mesh.userData.spin = it.spin; g.userData.spin.push(mesh); } if (it.anchor) { mesh.userData.anchor = it.anchor; g.userData.anchors.push(mesh); } }
+    if (piv) { mesh.position.set(piv[0], piv[1], piv[2]); if (it.spin) { mesh.userData.spin = it.spin; g.userData.spin.push(mesh); } if (it.steer) { mesh.userData.steer = true; g.userData.steer.push(mesh); } if (it.anchor) { mesh.userData.anchor = it.anchor; g.userData.anchors.push(mesh); } }
     if (opt.shadows) { mesh.castShadow = true; mesh.receiveShadow = true; }
     g.add(mesh);
   }
@@ -126,7 +126,7 @@ export function applyAO(THREE, g, L, opt = {}) {
 export function mergeMeshes(THREE, g) {
   const groups = new Map();
   for (const m of g.children) {
-    if (!m.isMesh || m.userData.decal || m.userData.spin || m.userData.anchor || m.position.lengthSq() > 0 || !m.material.userData.o) continue;
+    if (!m.isMesh || m.userData.decal || m.userData.spin || m.userData.steer || m.userData.anchor || m.position.lengthSq() > 0 || !m.material.userData.o) continue;
     const o = m.material.userData.o, key = [o.rough, o.metal, o.side, o.ao ? 1 : 0].join('|'); (groups.get(key) || groups.set(key, []).get(key)).push(m);
   }
   for (const list of groups.values()) {

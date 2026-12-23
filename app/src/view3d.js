@@ -35,7 +35,7 @@ export class View3D {
     // bóng đổ (chỉ quanh tàu): mức Thấp tắt; vẽ bóng một lần mỗi khung hình dù buồng lái vẽ 3 ô
     this.shadows = q !== 'low'; this.r.shadowMap.enabled = this.shadows; this.r.shadowMap.type = THREE.PCFSoftShadowMap; this.r.shadowMap.autoUpdate = false;
     this.scene = new THREE.Scene(); this.scene.fog = new THREE.Fog(0x9db8cc, 100, 10000);
-    this.scene.environment = skyEnv(THREE, this.r); this.spin = [];
+    this.scene.environment = skyEnv(THREE, this.r); this.spin = []; this.steer = [];
     this.cam = new THREE.PerspectiveCamera(55, 2, 0.5, 60000);
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x445566, 1.2); this.scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xffffff, 1.6); this.scene.add(this.sun);
@@ -147,7 +147,7 @@ export class View3D {
   // tàu vẽ từ sơ đồ (thông số tàu có `model`): dựng theo mô hình; lỗi thì quay về tàu đơn giản
   buildShipModel(M) {
     const T = M.d, geom = buildModel(M.p.model, { L: M.loa, B: M.B, D: +M.p.D || M.d * 1.6, T, cb: +M.p.cb || 0.6 }), g = this.shipG;
-    const mg = modelGroup(THREE, geom, { inside: true, shadows: this.shadows, ao: true, merge: true }); g.add(mg); this.shipGeom = geom; this.spin = mg.userData.spin || []; this.modelAnch = mg.userData.anchors || [];
+    const mg = modelGroup(THREE, geom, { inside: true, shadows: this.shadows, ao: true, merge: true }); g.add(mg); this.shipGeom = geom; this.spin = mg.userData.spin || []; this.steer = mg.userData.steer || []; this.modelAnch = mg.userData.anchors || [];
     if (this.shadows) { const sc = this.sun.shadow.camera, R = Math.max(20, geom.dims.L * 0.62); sc.left = -R; sc.right = R; sc.top = R; sc.bottom = -R; sc.near = 1; sc.far = Math.max(400, geom.dims.L * 8); sc.updateProjectionMatrix(); }
     const e = geom.eye, H = geom.hull, hbE = H.hb(Math.max(H.xa, Math.min(H.xf, e.x)));
     this.dim = { L: geom.dims.L, B: geom.dims.B, fb: geom.dims.fb, shh: Math.max(3, e.z - T - geom.dims.fb + 1.6), bridgeX: e.x, eye: e.z - T, eyeY: e.y || 0, wingY: hbE + 0.4 };
@@ -158,7 +158,7 @@ export class View3D {
     this.wake.setShip(g, { L: geom.dims.L, B: geom.dims.B, xa: H.xa, xf: H.xf }, (x) => H.yAt(Math.max(H.xa, Math.min(H.xf, x)), T, 1));
   }
   buildShip(M, anchors) {
-    const g = this.shipG; this.dropAnchors(false); g.clear(); this.shipGeom = null; this.flags = null; this.spin = []; this.modelAnch = []; this.anchMap = null;
+    const g = this.shipG; this.dropAnchors(false); g.clear(); this.shipGeom = null; this.flags = null; this.spin = []; this.steer = []; this.modelAnch = []; this.anchMap = null;
     if (M.p.model && M.p.model.parts && M.p.model.parts.length) { try { this.buildShipModel(M); return; } catch (e) { console.error('Không dựng được mô hình tàu', e); g.clear(); } }
     const L = M.loa, B = M.B, D = +M.p.D || M.d * 1.6, T = M.d, fb = D - T;
     const sh = new THREE.Shape(); const hb = B / 2, bow = L / 2, st = -L / 2;
@@ -360,6 +360,7 @@ export class View3D {
     this.scene.environmentIntensity = 0.05 + 0.4 * day; if (this.shadows) this.r.shadowMap.needsUpdate = true;
     this.wake.update(this.shipG, st, e, day, (x, z, t) => this.waveH(x, z, t), this.wU.uHs.value);
     for (const m of this.spin) m.rotation.y = -(e.t || 0) * m.userData.spin * Math.PI / 30;
+    for (const m of this.steer) m.rotation.y = (st.delta || 0) * Math.PI / 180; // bánh lái: góc lái (°), phải dương
     const dark = day0 < 0.55; // đèn theo độ cao mặt trời, không theo mây
     if (this.scen && this.scen.userData.night) this.scen.userData.night.visible = dark;
     if (this.W) this.moored.update(this.W, e, dark, (x, z, t) => this.waveH(x, z, t));

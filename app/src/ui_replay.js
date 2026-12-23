@@ -106,7 +106,7 @@ export function replayFrame(dt) {
   const s = R.ses; if (!s || !$('#repCv')) return;
   if (R.playing) { R.t += dt * (R.rec ? R.ex.speed : R.speed); if (R.t >= dur()) { R.t = dur(); R.playing = false; if (R.rec) stopExport(); } }
   const row = rowAt(R.t), use3 = R.rec ? R.ex.view !== 'chart' : R.mode === '3d';
-  if (use3 && A.view) { A.view.setSegs([]); A.view.setTraffic(trAt(s, s.rec.indexOf(row))); { const q = rowsOf(s)[s.rec.indexOf(row)] || row; A.view.update({ x: q.x, y: q.y, psi: row.psi }, R.rec ? R.ex.view : R.view, env3(row, s)); } A.view.render(); }
+  if (use3 && A.view) { A.view.setSegs([]); A.view.setTraffic(trAt(s, s.rec.indexOf(row))); { const q = rowsOf(s)[s.rec.indexOf(row)] || row; A.view.update({ x: q.x, y: q.y, psi: row.psi, delta: row.d || 0 }, R.rec ? R.ex.view : R.view, env3(row, s)); } A.view.render(); }
   if (!use3 || !R.rec) { if (R.mode === 'chart' || (R.rec && !use3)) draw2D(cv, row, s, true); }
   $('#repSl').value = Math.round(R.t); $('#repT').textContent = clock(R.t); $('#repPlay').textContent = R.playing ? '⏸' : '▶';
   $('#repAt').textContent = 'Tại ' + clock(s.day0 + row.t);

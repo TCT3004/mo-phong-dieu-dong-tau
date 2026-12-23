@@ -106,3 +106,35 @@ export function ellipsoid(acc, c, rx, ry, rz, nu = 14, nv = 8) {
   const I = []; for (let j = 0; j <= nv; j++) { const t = j / nv * Math.PI, row = []; for (let i = 0; i < nu; i++) { const p = i / nu * 2 * Math.PI; row.push(acc.v(c[0] + rx * Math.cos(t), c[1] + ry * Math.sin(t) * Math.cos(p), c[2] + rz * Math.sin(t) * Math.sin(p))); } I.push(row); }
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const i2 = (i + 1) % nu; acc.quad(I[j][i], I[j][i2], I[j + 1][i2], I[j + 1][i]); }
 }
+// ---------- khối thêm cho thư viện chi tiết ----------
+// đổi trục cho bộ gom (hoán vị vòng quanh nên không đổi hướng mặt)
+const remap = (acc, f) => ({ v: (x, y, z, c) => { const p = f(x, y, z); return acc.v(p[0], p[1], p[2], c); }, tri: (a, b, c) => acc.tri(a, b, c), quad: (a, b, c, d) => acc.quad(a, b, c, d) });
+// lăng trụ đùn ngang (trục v) từ đa giác [u, w]; poly1: đa giác ở đầu kia (cùng số đỉnh) nếu khác
+export function prismV(acc, poly, v0, v1, poly1) { loftRings(remap(acc, (x, y, z) => [z, x, y]), [{ x: v0, rings: [poly.map(([u, w]) => [w, u])] }, { x: v1, rings: [(poly1 || poly).map(([u, w]) => [w, u])] }]); }
+// lăng trụ đùn đứng (trục w) từ đa giác đáy [u, v] tới đa giác đỉnh; levels: [[w, đa giác]…] từ dưới lên
+export function prismW(acc, levels) { loftRings(remap(acc, (x, y, z) => [y, z, x]), levels.map(([w, poly]) => ({ x: w, rings: [poly] }))); }
+export const rect = (u0, u1, v0, v1) => [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+// khối tròn xoay quanh trục đi qua p0 theo hướng dir: prof [[bán kính, khoảng cách dọc trục]…]; open: không bịt hai đầu
+export function lathe(acc, p0, dir, prof, seg = 20, open = false) {
+  const L = Math.hypot(...dir) || 1, a = dir.map((v) => v / L), t = Math.abs(a[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], u = [a[1] * t[2] - a[2] * t[1], a[2] * t[0] - a[0] * t[2], a[0] * t[1] - a[1] * t[0]], ul = Math.hypot(...u); for (let i = 0; i < 3; i++) u[i] /= ul;
+  const w = [a[1] * u[2] - a[2] * u[1], a[2] * u[0] - a[0] * u[2], a[0] * u[1] - a[1] * u[0]], at = (h) => [p0[0] + a[0] * h, p0[1] + a[1] * h, p0[2] + a[2] * h];
+  const R = prof.map(([r, h]) => { const c0 = at(h), o = []; for (let k = 0; k < seg; k++) { const an = k / seg * 2 * Math.PI, c = Math.cos(an) * r, s = Math.sin(an) * r; o.push(acc.v(c0[0] + u[0] * c + w[0] * s, c0[1] + u[1] * c + w[1] * s, c0[2] + u[2] * c + w[2] * s)); } return o; });
+  for (let i = 0; i + 1 < R.length; i++) for (let k = 0; k < seg; k++) { const k2 = (k + 1) % seg; acc.quad(R[i][k], R[i + 1][k], R[i + 1][k2], R[i][k2]); }
+  if (open) return; const A = R[0], B = R[R.length - 1], ca = acc.v(...at(prof[0][1])), cb = acc.v(...at(prof[prof.length - 1][1]));
+  for (let k = 0; k < seg; k++) { const k2 = (k + 1) % seg; acc.tri(A[k], A[k2], ca); acc.tri(B[k2], B[k], cb); }
+}
+// cung vành xuyến trong mặt v–w (trục là u) tâm c, bán kính lớn R, bán kính ống r, từ góc t0 tới t1 (rad)
+export function torusArc(acc, c, R, r, t0, t1, n = 8, m = 10) {
+  const I = []; for (let i = 0; i <= n; i++) { const t = t0 + (t1 - t0) * i / n, row = []; for (let j = 0; j < m; j++) { const q = j / m * 2 * Math.PI, d = R + r * Math.cos(q); row.push(acc.v(c[0] + r * Math.sin(q), c[1] + d * Math.cos(t), c[2] + d * Math.sin(t))); } I.push(row); }
+  for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) { const j2 = (j + 1) % m; acc.quad(I[i][j], I[i][j2], I[i + 1][j2], I[i + 1][j]); }
+}
+// tấm mỏng cong (buồm, bạt): lưới điểm grid[i][j], dày th, kín cả mép
+export function sheet(acc, grid, th = 0.03) {
+  const nu = grid.length, nv = grid[0].length, sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], P = [], M = []; let last = [0, 1, 0];
+  for (let i = 0; i < nu; i++) { const rp = [], rm = []; for (let j = 0; j < nv; j++) {
+    const du = sub(grid[Math.min(nu - 1, i + 1)][j], grid[Math.max(0, i - 1)][j]), dv = sub(grid[i][Math.min(nv - 1, j + 1)], grid[i][Math.max(0, j - 1)]); let n = [du[1] * dv[2] - du[2] * dv[1], du[2] * dv[0] - du[0] * dv[2], du[0] * dv[1] - du[1] * dv[0]]; const l = Math.hypot(...n); n = l > 1e-9 ? n.map((v) => v / l) : last; last = n;
+    const g = grid[i][j]; rp.push(acc.v(g[0] + n[0] * th / 2, g[1] + n[1] * th / 2, g[2] + n[2] * th / 2)); rm.push(acc.v(g[0] - n[0] * th / 2, g[1] - n[1] * th / 2, g[2] - n[2] * th / 2)); } P.push(rp); M.push(rm); }
+  for (let i = 0; i + 1 < nu; i++) for (let j = 0; j + 1 < nv; j++) { acc.quad(P[i][j], P[i][j + 1], P[i + 1][j + 1], P[i + 1][j]); acc.quad(M[i][j], M[i + 1][j], M[i + 1][j + 1], M[i][j + 1]); }
+  for (let i = 0; i + 1 < nu; i++) { acc.quad(P[i][0], P[i + 1][0], M[i + 1][0], M[i][0]); const e = nv - 1; acc.quad(P[i][e], M[i][e], M[i + 1][e], P[i + 1][e]); }
+  for (let j = 0; j + 1 < nv; j++) { acc.quad(P[0][j], M[0][j], M[0][j + 1], P[0][j + 1]); const e = nu - 1; acc.quad(P[e][j], P[e][j + 1], M[e][j + 1], M[e][j]); }
+}

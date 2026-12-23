@@ -8,7 +8,7 @@ import { calibrate } from './calib.js';
 import { Acc, loft, tubeV, cyl, box, ellipsoid, loftRings, sArea } from './prims.js';
 import { shapePts, simplifyPts } from './curve.js';
 import { deriveCorners, c3Rings, smoothRings, buildCornerSolid, sliceTris } from './corners.js';
-import { buildFit, FIT_KINDS, navPoints, fitDefaults } from './fittings.js';
+import { buildFit, FIT_KINDS, navPoints, fitDefaults, registerLib } from './fittings.js';
 import { checkLights } from '../navlights.js';
 
 export { loftRings };
@@ -134,13 +134,17 @@ export function buildModel(model, ship) {
   items.push(...buildHull(H, sh));
   const deckZ = (x) => H.zTop(clamp(x, H.xa, H.xf)), hbAt = (x) => Math.max(0.3, H.hb(clamp(x, H.xa, H.xf)));
   // super / hull: khối (nóc khối tô màu boong nếu chọn); fsuper: chi tiết cùng màu thượng tầng nhưng không tô nóc
-  const accs = { hull: new Acc(sh.hull, true, 'roof'), super: new Acc(sh.super, true, 'roof'), fsuper: new Acc(sh.super, true), dark: new Acc(sh.dark, true), deck: new Acc(sh.deck, true), metal: new Acc(0x3a3f44, true), white: new Acc(0xd8dcdf, true), orange: new Acc(0xd9762b, true), yellow: new Acc(0xd9a62a, true), red: new Acc(0x9c3428, true), blue: new Acc(0x2c5684, true), green: new Acc(0x3c7350, true), cgrey: new Acc(0x8b9196, true), black: new Acc(0x1d1f21, true) };
-  const faccs = { ...accs, super: accs.fsuper };
-  const accFor = (node) => accs[node.color] || accs.super;
+  const accs = { hull: new Acc(sh.hull, true, 'roof'), super: new Acc(sh.super, true, 'roof'), fsuper: new Acc(sh.super, true), dark: new Acc(sh.dark, true), deck: new Acc(sh.deck, true), metal: new Acc(0x3a3f44, true), white: new Acc(0xd8dcdf, true), orange: new Acc(0xd9762b, true), yellow: new Acc(0xd9a62a, true), red: new Acc(0x9c3428, true), blue: new Acc(0x2c5684, true), green: new Acc(0x3c7350, true), cgrey: new Acc(0x8b9196, true), black: new Acc(0x1d1f21, true), wood: new Acc(0x6a3b22, true), bronze: new Acc(0xb08a3c, true), boot: new Acc(sh.anti, true) };
+  // màu riêng «#rrggbb»: mỗi màu một bộ gom (roof: nóc nằm ngang vẫn sơn màu boong)
+  const hexA = (hex, roof) => { const k = (roof ? 'R' : 'C') + hex.toLowerCase(); return accs[k] || (accs[k] = new Acc(parseInt(hex.slice(1), 16) || 0, true, roof ? 'roof' : '')); };
+  const faccs = { ...accs, super: accs.fsuper }; Object.defineProperty(faccs, '$hex', { value: (c) => hexA(c, false) });
+  if (model.lib) registerLib(model.lib);
+  const colOfGrp = (grp) => { const o = grp.find((q) => /^#[0-9a-f]{6}$/i.test(q.p.col || '')); return o ? { col: o.p.col, roof: !o.p.flat } : null; };
+  const accFor = (node, grp) => { const c = grp && colOfGrp(grp); return c ? hexA(c.col, c.roof) : accs[node.color] || accs.super; };
   const match = (q, kind) => { let best = null, bo = 0; for (const o of P) { if (o === q || o.key !== q.key || o.vk !== kind || !o.closed) continue; const ov = Math.min(q.bb[2], o.bb[2]) - Math.max(q.bb[0], o.bb[0]); if (kind !== 'side' && kind !== 'top') return o; if (ov > bo) { bo = ov; best = o; } } return best; };
   const used = new Set(); const lights = [], blocks = [], solids = [], movers = [], anchs = [], fitInfo = {}; let eye = null; const links = {}, src = {}, rng = [];
   // ghi vùng tam giác mỗi chi tiết sinh ra (để sáng khối 3D khi chọn, bấm khối trên 3D để chọn chi tiết)
-  const mark = (ids, fn) => { const s0 = Object.values(accs).map((a) => a.idx.length); fn(); Object.values(accs).forEach((a, i) => { if (a.idx.length > s0[i]) rng.push({ ids, acc: a, t0: s0[i] / 3, t1: a.idx.length / 3 }); }); };
+  const mark = (ids, fn) => { const s0 = new Map(Object.values(accs).map((a) => [a, a.idx.length])); fn(); for (const a of Object.values(accs)) { const n0 = s0.get(a) || 0; if (a.idx.length > n0) rng.push({ ids, acc: a, t0: n0 / 3, t1: a.idx.length / 3 }); } };
   // bề rộng mặc định khi không có mặt boong / hình nhìn từ mũi
   const defY = (q, x) => {
     const n = q.node, w = q.p.num && q.p.num.w > 0 ? q.p.num.w : null, hb = hbAt(x), len = q.bb[2] - q.bb[0];
@@ -159,6 +163,8 @@ export function buildModel(model, ship) {
     for (const o of P) {
       if (o === q || !kinds.includes(o.vk) || !o.closed || !SOLID.has(o.role) || !compat(q, o) || o.pts.length < 3) continue;
       if (o.p.grp && gids && !gids.has(o.p.grp)) continue;
+      // khối chép ra (`solo`): đứng riêng, chỉ ghép với nét mang `grp` của chính nó
+      if (o.p.solo || (q.p.solo && o.p.grp !== q.p.id)) continue;
       const sc = o.p.grp && gids && gids.has(o.p.grp) ? 99 : score(o) * (o.key === q.key ? 1.6 : cat(o) === cat(q) ? 1.2 : 1);
       if (sc > bs) { bs = sc; best = o; }
     }
@@ -197,7 +203,7 @@ export function buildModel(model, ship) {
         // đáy khối sát boong (vẽ hơi cao hơn boong) hạ ngập vào thân như cách dựng giao hình chiếu
         if (q.role === 'block') for (const p of D[0]) { const dz = deckZ(p[0]); if (p[2] > dz - 0.05 && p[2] < dz + 0.45) p[2] = dz - 0.15; }
         let x0c = Infinity, x1c = -Infinity, z1c = -Infinity, zlc = Infinity, ymc = 0; for (const r of D) for (const p of r) { x0c = Math.min(x0c, p[0]); x1c = Math.max(x1c, p[0]); z1c = Math.max(z1c, p[2]); zlc = Math.min(zlc, p[2]); ymc = Math.max(ymc, Math.abs(p[1])); }
-        const wv = grp.map((o) => o.p.win).find((v) => v !== undefined), winOn = wv !== undefined ? !!wv : !!q.node.bridge, acc = accFor(q.node), bh = z1c - zlc;
+        const wv = grp.map((o) => o.p.win).find((v) => v !== undefined), winOn = wv !== undefined ? !!wv : !!q.node.bridge, acc = accFor(q.node, grp), bh = z1c - zlc;
         if (winOn && bh >= 1.4) acc.wb = [z1c - Math.min(1.55, 0.62 * bh), z1c - Math.min(0.45, 0.18 * bh)];
         let res = null; mark(ids, () => { res = buildCornerSolid(acc, D); }); acc.wb = null;
         const xs = []; const stp = Math.max(0.25, (x1c - x0c) / 40); for (let x = x0c + 0.005; x < x1c; x += stp) xs.push(x); xs.push(x1c - 0.005);
@@ -231,9 +237,9 @@ export function buildModel(model, ship) {
       slices.push({ x, rings });
       x0 = Math.min(x0, x); x1 = Math.max(x1, x); for (const r of rings) for (const p of r) { z1 = Math.max(z1, p[1]); zlo = Math.min(zlo, p[1]); ym = Math.max(ym, Math.abs(p[0])); }
     }
-    if (q.role === 'bulwark') { const sl = (sg) => slices.filter((s) => (s.rings[0][0][0] > 0) === (sg > 0)); mark(ids, () => { loftRings(accs.hull, sl(1)); loftRings(accs.hull, sl(-1)); }); return; }
+    if (q.role === 'bulwark') { const sl = (sg) => slices.filter((s) => (s.rings[0][0][0] > 0) === (sg > 0)); const ba = colOfGrp(grp) ? accFor(q.node, grp) : accs.hull; mark(ids, () => { loftRings(ba, sl(1)); loftRings(ba, sl(-1)); }); return; }
     // cửa kính: buồng lái chính mặc định có; chi tiết nào cũng bật / tắt được
-    const wv = grp.map((o) => o.p.win).find((v) => v !== undefined), winOn = wv !== undefined ? !!wv : !!q.node.bridge, acc = accFor(q.node), bh = z1 - zlo;
+    const wv = grp.map((o) => o.p.win).find((v) => v !== undefined), winOn = wv !== undefined ? !!wv : !!q.node.bridge, acc = accFor(q.node, grp), bh = z1 - zlo;
     if (winOn && bh >= 1.4) acc.wb = [z1 - Math.min(1.55, 0.62 * bh), z1 - Math.min(0.45, 0.18 * bh)];
     mark(ids, () => loftRings(acc, slices)); acc.wb = null;
     if (slices.length) { blocks.push({ q, x0, x1, z1, ym, bridge: !!q.node.bridge }); solids.push({ ids, gid: ref.p.id, type: ref.p.type.slice(), cat: cat(ref), role: q.role, slices, corners: autoC ? autoC.rings : null, cornerOpts: autoC ? { curve: autoC.curve, fillet: autoC.fillet, sharp: autoC.sharp } : null, sym: autoC ? autoC.sym : false, c3: null, has: { side: !!side, top: !!top, front: !!fp, back: !!bp }, x0, x1, z0: zlo, z1 }); }
@@ -261,15 +267,15 @@ export function buildModel(model, ship) {
   // chi tiết vẽ theo hình mạn dạng cũ (radar, pháo, bè, neo, tời, xuồng): dựng bằng hình của thư viện chi tiết
   function prim(q) {
     const n = q.node, num = q.p.num || {}, id = q.p.id, cx = (q.bb[0] + q.bb[2]) / 2, len = q.bb[2] - q.bb[0], ht = q.bb[3] - q.bb[1];
-    const F = (o) => buildFit(Object.assign({ id, rot: 0 }, o), faccs, movers);
+    const F = (o) => buildFit(Object.assign({ id, rot: 0, col: q.p.col }, o), faccs, movers), W = /^#[0-9a-f]{6}$/i.test(q.p.col || '') ? hexA(q.p.col, false) : null;
     switch (q.role) {
       case 'mast': {
         if (q.vk !== 'side') break; const thin = !!n.thin;
-        if (!q.closed || q.pts.length < 3) { const pts = q.pts.slice().sort((a, b) => a[1] - b[1]), r0 = num.w > 0 ? num.w / 2 : thin ? 0.08 : 0.22; tubeV(accs.white, pts.map((p, i) => ({ x: p[0], y: 0, z: p[1], r: r0 * (1 - 0.45 * i / Math.max(1, pts.length - 1)) })), 12); break; }
+        if (!q.closed || q.pts.length < 3) { const pts = q.pts.slice().sort((a, b) => a[1] - b[1]), r0 = num.w > 0 ? num.w / 2 : thin ? 0.08 : 0.22; tubeV((W || accs.white), pts.map((p, i) => ({ x: p[0], y: 0, z: p[1], r: r0 * (1 - 0.45 * i / Math.max(1, pts.length - 1)) })), 12); break; }
         const rings = []; for (let k = 0; k <= 10; k++) { const z = q.bb[1] + (q.bb[3] - q.bb[1]) * clamp(k / 10, 0.01, 0.99), r = atV(q.pts, z); if (r) rings.push({ x: (r[0] + r[1]) / 2, y: 0, z, r: Math.max(0.05, Math.min(thin ? 0.1 : 2, (r[1] - r[0]) / 2)) }); }
-        if (rings.length >= 2) { rings[0].z = q.bb[1]; rings[rings.length - 1].z = q.bb[3]; tubeV(accs.white, rings, 12); } break;
+        if (rings.length >= 2) { rings[0].z = q.bb[1]; rings[rings.length - 1].z = q.bb[3]; tubeV((W || accs.white), rings, 12); } break;
       }
-      case 'yard': { if (q.vk !== 'side') break; const z = (q.bb[1] + q.bb[3]) / 2, top = match(q, 'top'), w = num.w > 0 ? num.w : top ? top.bb[3] - top.bb[1] : 0.45 * 2 * hbAt(cx); cyl(accs.white, [cx, -w / 2, z], [cx, w / 2, z], 0.06, 0.06, 8); break; }
+      case 'yard': { if (q.vk !== 'side') break; const z = (q.bb[1] + q.bb[3]) / 2, top = match(q, 'top'), w = num.w > 0 ? num.w : top ? top.bb[3] - top.bb[1] : 0.45 * 2 * hbAt(cx); cyl((W || accs.white), [cx, -w / 2, z], [cx, w / 2, z], 0.06, 0.06, 8); break; }
       case 'radar': { if (q.vk !== 'side') break; const w = num.w > 0 ? num.w : clamp(len, 1.2, 4.5); F({ kind: 'radar', x: cx, y: 0, z: q.bb[1], l: w, w: 0.5, h: Math.max(0.6, ht - 0.15) }); break; }
       case 'gun': {
         if (q.vk !== 'side') break; const s = n.face === 'T' ? -1 : n.face === 'P' ? 1 : 0, rot = { mui: 0, lai: 180, T: -90, P: 90 }[n.face] || 0, l = Math.max(0.8, len);
@@ -279,8 +285,8 @@ export function buildModel(model, ship) {
       case 'raft': { if (q.vk !== 'side') break; const r = ht / 2; F({ kind: 'raft', x: cx, y: (n.side || 1) * Math.max(r, hbAt(cx) - r - 0.2), z: q.bb[1], l: Math.max(0.6, len), w: ht, h: ht }); break; }
       case 'anchor': { if (q.vk !== 'side') break; const z = (q.bb[1] + q.bb[3]) / 2, s = n.side || 1; anchorFit({ id, kind: 'anchor', x: cx, y: s * H.yAt(clamp(cx, H.xa, H.xf), z, s), z, rot: s > 0 ? 0 : 180, l: Math.max(0.5, len), w: 0.5, h: Math.max(0.6, ht) }); break; }
       case 'winch': { if (q.vk !== 'side') break; F({ kind: 'windlass', x: cx, y: 0, z: q.bb[1], l: Math.max(0.5, len), w: num.w > 0 ? num.w : 1.4, h: Math.max(0.4, ht) }); break; }
-      case 'cyl': { if (q.vk !== 'side') break; tubeV(accs.fsuper, [{ x: cx, y: 0, z: q.bb[1], r: len / 2 }, { x: cx, y: 0, z: q.bb[3], r: len / 2 }], 20); break; }
-      case 'tube': { if (q.vk !== 'side') break; const r = ht / 2; cyl(accs.fsuper, [q.bb[0], 0, q.bb[1] + r], [q.bb[2], 0, q.bb[1] + r], r, r, 16); break; }
+      case 'cyl': { if (q.vk !== 'side') break; tubeV((W || accs.fsuper), [{ x: cx, y: 0, z: q.bb[1], r: len / 2 }, { x: cx, y: 0, z: q.bb[3], r: len / 2 }], 20); break; }
+      case 'tube': { if (q.vk !== 'side') break; const r = ht / 2; cyl((W || accs.fsuper), [q.bb[0], 0, q.bb[1] + r], [q.bb[2], 0, q.bb[1] + r], r, r, 16); break; }
       default: break;
     }
   }
@@ -288,10 +294,10 @@ export function buildModel(model, ship) {
   // chi tiết chỉ vẽ ở mặt boong (không có hình mạn): dựng sau cùng; chỉ có ở hình mũi / lái thì báo
   for (const q of P) { if (used.has(q) || !SOLID.has(q.role) || !q.closed) continue; if (q.vk === 'top') solid(q); else if (q.vk === 'front' || q.vk === 'back') { used.add(q); src[q.p.id] = 'chưa dựng — cần thêm hình mạn hoặc mặt boong'; warn.push('Có chi tiết chỉ vẽ ở hình nhìn từ ' + (q.vk === 'back' ? 'lái' : 'mũi') + ' — vẽ thêm ở hình mạn hoặc mặt boong để app biết nằm ở đâu dọc tàu'); } }
   // chi tiết đặt sẵn từ thư viện
-  for (const f of model.fits || []) { if (!FIT_KINDS[f.kind]) continue; mark([f.id], () => { const I = f.kind === 'anchor' ? anchorFit(f) : buildFit(f, faccs, movers); if (I) fitInfo[f.id] = I; }); }
+  for (const f of model.fits || []) { if (!FIT_KINDS[f.kind] || f.hide) continue; mark([f.id], () => { const I = f.kind === 'anchor' ? anchorFit(f) : buildFit(f, faccs, movers); if (I) fitInfo[f.id] = I; }); }
   // đèn hàng hải đặt từ thư viện thay đèn cùng loại vẽ ở cây chi tiết; đèn cột / đèn neo xếp từ mũi về lái (trước nhất = đèn cột trước / đèn neo trước)
   { const lib = [];
-    for (const f of model.fits || []) for (const p of navPoints(f)) lib.push({ nav: p.nav, x: (+f.x || 0) + p.u, y: (+f.y || 0) + p.v, z: (+f.z || 0) + p.w, lib: f.id });
+    for (const f of model.fits || []) if (!f.hide) for (const p of navPoints(f)) lib.push({ nav: p.nav, x: (+f.x || 0) + p.u, y: (+f.y || 0) + p.v, z: (+f.z || 0) + p.w, lib: f.id });
     const by = (n) => lib.filter((l) => l.nav === n).sort((a, b) => b.x - a.x), keyed = [];
     by('mast').slice(0, 2).forEach((l, i) => keyed.push(Object.assign(l, { key: i ? 'mast2' : 'mast1' })));
     by('anchor').slice(0, 2).forEach((l, i) => keyed.push(Object.assign(l, { key: i ? 'anchA' : 'anchF' })));
@@ -388,7 +394,7 @@ export function buildModel(model, ship) {
   for (const a of new Set(Object.values(nacc))) if (a.idx.length) items.push(a);
   const ranges = {}; for (const r of rng) { const it = items.indexOf(r.acc); for (const id of r.ids) (ranges[id] || (ranges[id] = [])).push({ it, t0: r.t0, t1: r.t1 }); }
   // phần quay (radar): mỗi cái một khối riêng có tâm quay
-  for (const m of movers) { if (!m.acc.idx.length) continue; m.acc.pivot = m.pivot; m.acc.spin = m.rpm; items.push(m.acc); (ranges[m.id] || (ranges[m.id] = [])).push({ it: items.length - 1, t0: 0, t1: m.acc.idx.length / 3 }); }
+  for (const m of movers) { if (!m.acc.idx.length) continue; m.acc.pivot = m.pivot; m.acc.spin = m.rpm; if (m.steer) m.acc.steer = true; items.push(m.acc); (ranges[m.id] || (ranges[m.id] = [])).push({ it: items.length - 1, t0: 0, t1: m.acc.idx.length / 3 }); }
   for (const a of anchs) { if (!a.acc.idx.length) continue; a.acc.pivot = a.pivot; a.acc.anchor = { side: a.side, bow: a.bow }; items.push(a.acc); (ranges[a.id] || (ranges[a.id] = [])).push({ it: items.length - 1, t0: 0, t1: a.acc.idx.length / 3 }); }
   for (const q of P) if (q.role.startsWith('hull')) ranges[q.p.id] = [0, 1].map((it) => ({ it, t0: 0, t1: items[it].idx.length / 3 }));
   const fitBB = {}; for (const [id, I] of Object.entries(fitInfo)) fitBB[id] = I.bb;
