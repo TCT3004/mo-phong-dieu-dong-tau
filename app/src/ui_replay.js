@@ -2,6 +2,7 @@
 import { uiAlert } from './dialog.js';
 import { A, $, $$, num, esc, pad3, clock, DB, sunEl, appWind } from './app.js';
 import { envWaveL } from './world.js';
+import { waveK } from './motion.js';
 import { D2R } from './physics.js';
 import { ChartCanvas } from './render/chartcanvas.js';
 import { CS, toWorld } from './chartsys.js';
@@ -10,7 +11,7 @@ import { WorldFrame } from './geo/frame.js';
 import { drawOverlay } from './ui_setup.js';
 import { shipPoly, drawTraffic } from './ui_run.js';
 
-export const R = { ses: null, t: 0, playing: false, speed: 30, mode: 'chart', view: 'follow', ex: { view: 'follow', layout: 'pip', res: 720, speed: 10, range: 'all', overlay: true, audio: true }, rec: null };
+export const R = { ses: null, t: 0, tm: 0, wt: 0, playing: false, speed: 30, mode: 'chart', view: 'follow', ex: { view: 'follow', layout: 'pip', res: 720, speed: 10, range: 'all', overlay: true, audio: true }, rec: null };
 let cv = null, pip = null, comp = null;
 const seg = (id, opts, cur, cb) => { const el = $(id); el.innerHTML = opts.map((o) => `<button data-v="${o[0]}" class="${String(o[0]) === String(cur) ? 'on' : ''}">${o[1]}</button>`).join(''); el.onclick = (e) => { const v = e.target.dataset.v; if (v !== undefined) cb(isNaN(+v) ? v : +v); }; };
 
@@ -101,12 +102,18 @@ function draw2D(v, row, s, wide) {
   const pl = shipPoly(v, row.x, row.y, row.psi, M, 14); g.fillStyle = 'rgba(13,71,161,.4)'; g.strokeStyle = '#0D47A1'; g.lineWidth = 2; g.beginPath(); pl.forEach((p, k) => (k ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.closePath(); g.fill(); g.stroke();
   g.restore();
 }
-function env3(row, s) { const ds = s.day0 + row.t, aw = appWind({ wDir: row.wDir || 0, wKn: row.wKn || 0 }, { u: (row.sog || 0) * 0.514444, psi: row.psi || 0 }); return { spd: (row.sog || 0) * 0.514444, awTo: aw.to, awKn: aw.kn, sunEl: sunEl(ds, (s.env && s.env.light) || 'auto'), sunAz: 2 * Math.PI * (ds / 86400), vis: row.vis || 11000, tide: row.tide, waveH: row.wH || 0, waveD: (row.wD !== undefined ? row.wD : s.env ? +s.env.waveDir || 0 : 0) * Math.PI / 180, waveT: Math.sqrt(2 * Math.PI * (row.wL || (s.env ? envWaveL(s.env) : 225)) / 9.81), rain: row.rn || 0, cloud: row.cl !== undefined ? row.cl : 0.2, wDir: row.wDir || 0, wKn: row.wKn || 0, rollK: A.set.rollSpeed, t: row.t, lights: s.lights || {}, daySec: ds }; }
+function env3(row, s) { const ds = s.day0 + row.t, aw = appWind({ wDir: row.wDir || 0, wKn: row.wKn || 0 }, { u: (row.sog || 0) * 0.514444, psi: row.psi || 0 }); return { spd: (row.sog || 0) * 0.514444, awTo: aw.to, awKn: aw.kn, sunEl: sunEl(ds, (s.env && s.env.light) || 'auto'), sunAz: 2 * Math.PI * (ds / 86400), vis: row.vis || 11000, tide: row.tide, waveH: row.wH || 0, waveD: (row.wD !== undefined ? row.wD : s.env ? +s.env.waveDir || 0 : 0) * Math.PI / 180, waveT: Math.sqrt(2 * Math.PI * (row.wL || (s.env ? envWaveL(s.env) : 225)) / 9.81), rain: row.rn || 0, cloud: row.cl !== undefined ? row.cl : 0.2, wDir: row.wDir || 0, wKn: row.wKn || 0, tm: R.tm, wt: R.wt, t: row.t, lights: s.lights || {}, daySec: ds }; }
+// vị trí tàu cho hình 3D: nối liền giữa hai dòng ghi (mỗi giây một dòng) để hình không giật
+function pose3(s) {
+  const r = rowsOf(s), i = Math.max(0, Math.min(r.length - 1, Math.floor(R.t) - 1)), a = r[i], b = r[Math.min(r.length - 1, i + 1)], f = R.t < 1 ? 0 : R.t - Math.floor(R.t);
+  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, psi: a.psi + Math.atan2(Math.sin(b.psi - a.psi), Math.cos(b.psi - a.psi)) * f };
+}
 export function replayFrame(dt) {
   const s = R.ses; if (!s || !$('#repCv')) return;
-  if (R.playing) { R.t += dt * (R.rec ? R.ex.speed : R.speed); if (R.t >= dur()) { R.t = dur(); R.playing = false; if (R.rec) stopExport(); } }
+  if (R.playing) { R.t += dt * (R.rec ? R.ex.speed : R.speed); if (R.t >= dur()) { R.t = dur(); R.playing = false; if (R.rec) stopExport(); }
+    const k = dt * Math.min(4, R.rec ? R.ex.speed : R.speed); R.tm += k; R.wt += k * waveK(A.set); } // xem lại nhanh mấy thì sóng, lắc cũng chỉ nhanh tới ×4 cho đỡ rối mắt
   const row = rowAt(R.t), use3 = R.rec ? R.ex.view !== 'chart' : R.mode === '3d';
-  if (use3 && A.view) { A.view.setSegs([]); A.view.setTraffic(trAt(s, s.rec.indexOf(row))); { const q = rowsOf(s)[s.rec.indexOf(row)] || row; A.view.update({ x: q.x, y: q.y, psi: row.psi, delta: row.d || 0 }, R.rec ? R.ex.view : R.view, env3(row, s)); } A.view.render(); }
+  if (use3 && A.view) { A.view.setSegs([]); A.view.setTraffic(trAt(s, s.rec.indexOf(row))); { const q = pose3(s); A.view.update({ x: q.x, y: q.y, psi: q.psi, delta: row.d || 0 }, R.rec ? R.ex.view : R.view, env3(row, s)); } A.view.render(); }
   if (!use3 || !R.rec) { if (R.mode === 'chart' || (R.rec && !use3)) draw2D(cv, row, s, true); }
   $('#repSl').value = Math.round(R.t); $('#repT').textContent = clock(R.t); $('#repPlay').textContent = R.playing ? '⏸' : '▶';
   $('#repAt').textContent = 'Tại ' + clock(s.day0 + row.t);

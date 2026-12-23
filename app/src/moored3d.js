@@ -6,6 +6,7 @@ import { modelGroup, accMesh, farModel, lodGroup } from './shipdraw/mesh3.js';
 import { genModel } from './shipdraw/shipgen.js';
 import { buildFit } from './shipdraw/fittings.js';
 import { Acc } from './shipdraw/prims.js';
+import { ShipMotion, waveFit } from './motion.js';
 import { deckPt, hawse, lineEnd, freeboard, anchorDown } from './moored.js';
 
 const MAXL = 600;
@@ -49,19 +50,16 @@ export class MooredView {
       // neo nằm đáy
       const anch = new THREE.Group(); this.g.add(anch);
       for (const a of (sh.anchors || []).filter(anchorDown)) { const h = Math.max(0.8, Math.min(2.4, L / 45)), acc = new Acc(0x34383c, true), dm = new Acc(0, true); const I = buildFit({ id: 'a', kind: 'anchor', x: 0, y: 0, z: 0, rot: 0, l: h * 0.85, w: 0.5, h }, { metal: acc, super: acc, dark: acc, white: acc, hawse: dm }, []); const m = accMesh(THREE, acc, I.attach || [0, 0, 0], 0); m.rotation.x = -Math.PI / 2; anch.add(m); }
-      this.g.add(g); this.items.push({ sh, g, T: t.T, lights, anch, mo: { z: 0, p: 0, r: 0, t: null } });
+      this.g.add(g); this.items.push({ sh, g, T: t.T, lights, anch, mo: new ShipMotion() });
     }
   }
   // mỗi khung hình
-  update(W, e, dark, waveH) {
-    const t = e.t || 0, tide = e.tide || 0, Lp = this.lines.geometry.attributes.position.array, Cp = this.chains.geometry.attributes.position.array; let nl = 0, nc = 0;
+  update(W, e, dark, waveH, tm = e.t || 0) {
+    const tide = e.tide || 0, Lp = this.lines.geometry.attributes.position.array, Cp = this.chains.geometry.attributes.position.array; let nl = 0, nc = 0;
     const where = new Map();
     for (const it of this.items) {
       const sh = it.sh, g = it.g, p = sh.hdg * Math.PI / 180, sn = Math.sin(p), cs = Math.cos(p), L = sh.L, B = sh.B;
-      const W2 = (bx, by) => waveH(sh.x + bx * sn + by * cs, -(sh.y + bx * cs - by * sn), t), k = sh.mode === 'anchor' ? 0.75 : 0.4;
-      const hb = W2(L * 0.4, 0), hs = W2(-L * 0.4, 0), hp = W2(0, -B / 2), hst = W2(0, B / 2), mo = it.mo, dt = mo.t === null ? 1 : Math.max(0, Math.min(0.25, t - mo.t)); mo.t = t;
-      const tz = (hb + hs + hp + hst) / 4 * 0.85 * k, tp = Math.atan2(hb - hs, L * 0.8) * 0.8 * k, tr = Math.atan2(hst - hp, B) * 1.2 * k;
-      mo.z += (tz - mo.z) * Math.min(1, dt / 1.4); mo.p += (tp - mo.p) * Math.min(1, dt / 1.8); mo.r += (tr - mo.r) * Math.min(1, dt / 2.4);
+      const W2 = (bx, by) => waveH(sh.x + bx * sn + by * cs, -(sh.y + bx * cs - by * sn)), mo = it.mo.step(waveFit(W2, L, B), L, B, tm, sh.mode === 'anchor' ? 0.75 : 0.4);
       g.position.set(sh.x, mo.z, -sh.y); g.rotation.set(mo.p, -p, mo.r, 'YXZ'); g.updateMatrixWorld(true);
       for (const sp of it.lights) sp.visible = dark;
       where.set(sh.id, it);

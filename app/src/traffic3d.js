@@ -7,6 +7,7 @@ import { buildModel } from './shipdraw/model.js';
 import { modelGroup, farModel, lodGroup } from './shipdraw/mesh3.js';
 import { templateShip } from './fleet.js';
 import { Wake } from './wake.js';
+import { ShipMotion, waveFit } from './motion.js';
 import { navIntensity } from './navlights.js';
 
 const COL = { W: 0xfff4e0, R: 0xff3b30, G: 0x34e07a };
@@ -36,23 +37,19 @@ export class TrafficView {
     if (top) { const a = lp(t.trawl ? COL.G : COL.R, top.x, 0, top.z + 1.2, 'fish', 4.5), b = lp(COL.W, top.x, 0, top.z - 0.8, 'fish', 4.5); lights[lights.length - 2].fish = 1; lights[lights.length - 1].fish = 1; void a; void b; }
     const H = t.geom.hull, wake = new Wake(THREE, this.scene);
     wake.setShip(g, { L: t.geom.dims.L, B: t.geom.dims.B, xa: H.xa, xf: H.xf }, (x) => H.yAt(Math.max(H.xa, Math.min(H.xf, x)), t.T, 1));
-    this.g.add(g); return { g, t, lights, wake, mo: { z: 0, p: 0, r: 0, t: null }, L: t.geom.dims.L, B: t.geom.dims.B };
+    this.g.add(g); return { g, t, lights, wake, mo: new ShipMotion(), L: t.geom.dims.L, B: t.geom.dims.B };
   }
   drop(id) { const it = this.items.get(id); if (!it) return; this.g.remove(it.g); it.wake.dispose(); this.items.delete(id); }
   // list: [{ id, tpl, x, y, psi (rad), u (m/s), fishing }]; cam: vị trí camera (three.js); vis: tầm nhìn (m); light: độ sáng ngày 0..1
-  update(list, e, dark, waveH, cam, vis, light) {
+  update(list, e, dark, waveH, cam, vis, light, tm = e.t || 0) {
     const seen = new Set(), t = e.t || 0;
     for (const v of list) {
       const key = v.id + '|' + v.tpl; // bài mới đánh số lại từ 1: khóa kèm mẫu tàu để không dùng nhầm mô hình
       let it = this.items.get(key);
       if (!it) { const tp = this.tmpl(v.tpl); if (!tp) continue; it = this.make(v, tp); this.items.set(key, it); }
       seen.add(key);
-      const g = it.g, p = v.psi, sn = Math.sin(p), cs = Math.cos(p), L = it.L, B = it.B, mo = it.mo, dt = mo.t === null ? 1 : Math.max(0, Math.min(0.25, t - mo.t)); mo.t = t;
-      const W2 = (bx, by) => waveH(v.x + bx * sn + by * cs, -(v.y + bx * cs - by * sn), t);
-      const hb = W2(L * 0.4, 0), hs = W2(-L * 0.4, 0), hp = W2(0, -B / 2), hst = W2(0, B / 2);
-      const tz = (hb + hs + hp + hst) / 4 * 0.85, tp = Math.atan2(hb - hs, L * 0.8) * 0.8, tr = Math.atan2(hst - hp, B) * 1.3;
-      if (dt === 1) { mo.z = tz; mo.p = tp; mo.r = tr; }
-      mo.z += (tz - mo.z) * Math.min(1, dt / 1.2); mo.p += (tp - mo.p) * Math.min(1, dt / 1.5); mo.r += (tr - mo.r) * Math.min(1, dt / 2);
+      const g = it.g, p = v.psi, sn = Math.sin(p), cs = Math.cos(p), L = it.L, B = it.B;
+      const W2 = (bx, by) => waveH(v.x + bx * sn + by * cs, -(v.y + bx * cs - by * sn)), mo = it.mo.step(waveFit(W2, L, B), L, B, tm);
       g.position.set(v.x, mo.z, -v.y); g.rotation.set(mo.p, -p, mo.r, 'YXZ'); g.updateMatrixWorld(true);
       // đèn: góc chiếu theo phương vị camera so với mũi tàu, cỡ theo khoảng cách
       const dist = Math.hypot(cam.x - v.x, -cam.z - v.y), inVis = dist < (vis || 1e5) * 1.3, cl = this._cv || (this._cv = new this.T3.Vector3());

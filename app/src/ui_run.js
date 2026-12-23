@@ -1,6 +1,6 @@
 // Tab 3: buồng lái của người điều động — 3 cửa sổ phía trên, bàn điều khiển phía dưới
 // (hải đồ · radar · màn hình chính + khẩu lệnh lái · tay chuông máy + vô lăng · bảng neo/dây/đèn/tín hiệu/nhật ký).
-import { A, $, $$, num, esc, pad3, clock, Orders, helmSteps, LIGHTS, LIGHT_PRESETS, logOrder, derived, engName, saveSet, saveObjs, sunEl } from './app.js';
+import { A, $, $$, num, esc, pad3, clock, Orders, helmSteps, LIGHTS, LIGHT_PRESETS, logOrder, derived, engName, saveSet, saveObjs, sunEl, trapped } from './app.js';
 import { STEP_ORDER, stepLabel, displayRpm, KN, D2R } from './physics.js';
 import { sendLine, body2w, wrap180, makeLines } from './world.js';
 import { ChartCanvas } from './render/chartcanvas.js';
@@ -141,6 +141,7 @@ function initTel() {
 }
 function setSteps(id, i) {
   const s = A.sim, M = A.M, all = i === null || (telLink && M.nE > 1);
+  if (trapped()) { A.hooks.trap(); return; }
   if (!all) { if (s.steps[i] !== id) Orders.engine(i, id); return; }
   if (s.steps.every((q) => q === id)) return;
   if (M.nE === 1) { Orders.engine(0, id); return; }
@@ -305,7 +306,9 @@ export function uiTick() {
   const eb = $('#envBox'); if (eb._h !== envH) { eb._h = envH; eb.innerHTML = envH; }
   // banner
   const bn = $('#banner'); let bt = '', cls = 'bad';
-  if (s.aground) bt = 'TÀU MẮC CẠN — độ sâu không đủ. Lùi máy ra hoặc bắt đầu lại bài tập ở tab 4.';
+  if (trapped()) bt = 'MẮC BẪY RỒI NHÉ — điểm xuất phát nằm trong đảo. Chọn lại vị trí xuất phát ở tab 2.';
+  else if (s.shore.on && s.shore.v > 0.05) bt = 'VA VÀO ĐẢO — tàu đã dừng. Chạy máy ngược lại để rời ra.';
+  else if (s.aground) bt = 'TÀU MẮC CẠN — độ sâu không đủ. Lùi máy ra hoặc bắt đầu lại bài tập ở tab 4.';
   else if (s.info.hitShip && s.info.hit > 0.08) bt = String(s.info.hitShip).startsWith('tr:') ? 'VA CHẠM ' + trName(s.info.hitShip).toUpperCase() : 'VA CHẠM TÀU ĐẬU';
   else if (s.info.hit > 0.25) bt = 'VA CẦU MẠNH — tốc độ áp cầu ' + (s.info.hit * 100).toFixed(0) + ' cm/s';
   else if (performance.now() < flashT) { bt = flashMsg; cls = ''; }

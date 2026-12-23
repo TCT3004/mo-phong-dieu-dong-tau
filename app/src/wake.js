@@ -55,7 +55,7 @@ export class Wake {
   // ẩn (tàu ở xa) / bỏ hẳn (tàu khác ra khỏi vùng)
   hide() { this.trail.geometry.setDrawRange(0, 0); this.pts = []; for (const m of this.local) m.material.uniforms.uI.value = 0; }
   dispose() { if (this.trail.parent) this.trail.parent.remove(this.trail); this.trail.geometry.dispose(); this.mat.dispose(); for (const m of this.local) { if (m.parent) m.parent.remove(m); m.geometry.dispose(); m.material.dispose(); } this.local = []; }
-  // mỗi khung hình. st {x,y,psi}; e: spd (m/s theo nước, tiến +), prop (vòng quay chân vịt / tối đa, lùi −), t, daylight; waveH(x, z, t)
+  // mỗi khung hình. st {x,y,psi}; e: spd (m/s theo nước, tiến +), prop (vòng quay chân vịt / tối đa, lùi −), t, daylight; waveH(x, z)
   update(shipG, st, e, light, waveH, hs = 0.5) {
     if (!this.dims) return; const { L, B, xa } = this.dims, t = e.t || 0, spd = e.spd || 0, prop = e.prop || 0;
     for (const m of [this.trail, ...this.local]) { m.material.uniforms.uT.value = t; m.material.uniforms.uL.value = 0.3 + 0.7 * light; }
@@ -75,11 +75,13 @@ export class Wake {
       const nx = rows[Math.min(rows.length - 1, i + 1)], pv = rows[Math.max(0, i - 1)]; let dx = pv.x - nx.x, dy = pv.y - nx.y; const dl = Math.hypot(dx, dy); if (dl < 1e-3) { dx = sn; dy = cs; } else { dx /= dl; dy /= dl; }
       const fromBow = r.bow !== undefined ? r.bow : s0 + (s - s0), sa = Math.max(0, s - s0), age = t - r.t, w = Math.max(r.bow !== undefined ? 0.5 : B * 0.55, (fromBow + 0.5) * KELVIN), cw = Math.min(1, (B * 0.42 + sa * 0.035) / w);
       const iC = r.bow !== undefined ? 0 : Math.min(1, r.spd / 4 + r.pr * 0.6) * Math.exp(-age / 50) * Math.exp(-sa / (L * 9)), iE = 0.45 * Math.min(1, Math.max(0, (r.spd - 1.2) / 5)) * Math.exp(-age / 80) * Math.exp(-sa / (L * 6));
-      for (const k of [-1, 1]) { const px = r.x + dy * w * k, py = r.y - dx * w * k, j = n * 2 + (k > 0 ? 1 : 0); P.setXYZ(j, px, waveH(px, -py, t) + lift, -py); D.setXYZW(j, k, iC, iE, 0); Wd.setX(j, cw); }
+      for (const k of [-1, 1]) { const px = r.x + dy * w * k, py = r.y - dx * w * k, j = n * 2 + (k > 0 ? 1 : 0); P.setXYZ(j, px, waveH(px, -py) + lift, -py); D.setXYZW(j, k, iC, iE, 0); Wd.setX(j, cw); }
       n++;
     }
     P.needsUpdate = D.needsUpdate = Wd.needsUpdate = true; g.setDrawRange(0, Math.max(0, n - 1) * 6);
-    for (const m of this.local) m.position.y = lift; // bọt gắn trên tàu cũng nâng theo độ cao sóng
+    // bọt quanh thân (sóng mũi, nước sủi) gắn trên tàu nhưng nằm đúng mặt sóng: tàu chúi / ngóc thì không dính theo vỏ
+    { const E = shipG.matrixWorld.elements; for (const m of this.local) { if (!(m.material.uniforms.uI.value > 0.01)) continue; const Q = m.geometry.attributes.position, A = Q.array;
+      for (let i = 0; i < A.length; i += 3) { const x = E[0] * A[i] + E[8] * A[i + 2] + E[12], y = E[1] * A[i] + E[9] * A[i + 2] + E[13], z = E[2] * A[i] + E[10] * A[i + 2] + E[14]; A[i + 1] = (waveH(x, z) + lift - y) / Math.max(0.5, E[5]); } Q.needsUpdate = true; } }
     // sóng mũi theo tốc độ; nước sủi ở lái theo vòng quay chân vịt
     const fr = Math.max(0, spd) / Math.sqrt(9.81 * L);
     for (const m of this.bow) m.material.uniforms.uI.value = Math.min(1, Math.max(0, (spd - 0.8) / 4)) * (0.6 + 2 * fr);

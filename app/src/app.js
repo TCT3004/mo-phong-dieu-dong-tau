@@ -1,4 +1,5 @@
 // Trạng thái chung + vòng mô phỏng.
+import { hullRing, shoreStep, buried } from './shore.js';
 import { defaultShip, buildModel, newState, stepShip, squat, displayRpm, stepLabel, KN, D2R } from './physics.js';
 import { World, defaultEnv, envAt, makeAnchors, makeLines, externalForces, wrap180, body2w, FREE_SPD } from './world.js';
 import { CS, setOrigin, toLL, sampleWorld } from './chartsys.js';
@@ -34,7 +35,7 @@ function mergeShip(saved) {
 }
 export const A = {
   p: mergeShip(LS.get('mp_ship')), env: Object.assign(defaultEnv(), LS.get('mp_env') || {}),
-  set: Object.assign({ quality: 'high', volMaster: 80, volEngine: 60, volBell: 90, headUp: false, uiScale: 'auto', volEnv: 70, rollSpeed: 4 }, LS.get('mp_set') || {}),
+  set: Object.assign({ quality: 'high', volMaster: 80, volEngine: 60, volBell: 90, headUp: false, uiScale: 'auto', volEnv: 70, waveK: 2 }, LS.get('mp_set') || {}),
   W: new World(), M: null, sim: null, tab: 'run', sessions: [], hooks: {},
   tide: LS.get('mp_tide', null) // bảng thủy triều đã nhập (`tide.js`), null = chưa có
 };
@@ -83,7 +84,7 @@ export function newSim() {
     S, t: 0, day0: daySec0(), running: false, speed: 1, steps: new Array(M.nE).fill(st),
     helm: { mode: 'steady', ord: 0, target: Math.round(num(sp.hdg, 0)) % 360, steer: 'hand', my: 'Giữ hướng ' + pad3(num(sp.hdg, 0)) + '°', rep: 'Giữ hướng ' + pad3(num(sp.hdg, 0)) + ', rõ!' },
     anchors: makeAnchors(M), lines: makeLines(M), selLine: 'hl', lights, alarm: false, bellUntil: -1,
-    log: [], rec: [], info: {}, wx, wxSeed, tHold: { base: dayBase() }, e: envAt(A.env, daySec0(), 0, wx, tableTide(sp.x, sp.y, daySec0(), { base: dayBase() })), aground: false, bank: [1e4, 1e4], ukc: 99, h: 99, sq: 0, hC: 0,
+    log: [], rec: [], info: {}, wx, wxSeed, tHold: { base: dayBase() }, e: envAt(A.env, daySec0(), 0, wx, tableTide(sp.x, sp.y, daySec0(), { base: dayBase() })), aground: false, shore: { on: false, t: -99, v: 0 }, bank: [1e4, 1e4], ukc: 99, h: 99, sq: 0, hC: 0,
     started: new Date().toISOString(), track: [], frame: { lat0: CS.frame.lat0, lon0: CS.frame.lon0 }
   };
   // tàu khác chạy trên luồng (tab 4: mật độ, loại tàu); mỗi bài một hạt giống mới
@@ -124,6 +125,12 @@ CS.originSubs.add((map) => {
 });
 // dời gốc khi tàu đi xa hơn 20 km (giữ sai số tỷ lệ của mét thế giới dưới ~0,15%)
 export function checkOrigin() { const s = A.sim; if (s && Math.hypot(s.S.x, s.S.y) > 20000) { setOrigin(...toLL(s.S.x, s.S.y)); return true; } return false; }
+// tàu bị đặt trong đảo («Mắc bẫy rồi nhé!»): đứng im, không nhận lệnh cho tới khi chọn lại vị trí xuất phát
+const ringOf = (M) => (M._ring || (M._ring = hullRing(M.loa, M.B)));
+export function trapped() {
+  const s = A.sim; if (!s || !A.M) return false; const land = (x, y) => A.W.landAt(x, y);
+  return s.t < 1 ? land(s.S.x, s.S.y) : land(s.S.x, s.S.y) && buried(land, ringOf(A.M), s.S);
+}
 // tính lại độ sâu tại tàu (khi lưới độ sâu vừa nạp xong mà bài chưa chạy)
 export function refreshDepth() { const s = A.sim; if (!s) return; s.hC = A.W.depthAt(s.S.x, s.S.y); s.h = s.hC + s.e.tide; s.ukc = s.h - A.M.d - (s.sq || 0); }
 export function logOrder(text, kind) { const s = A.sim; s.log.unshift({ t: s.t, text, kind: kind || 'helm' }); if (s.log.length > 400) s.log.pop(); s.lastOrd = { t: s.t, text }; }
@@ -158,6 +165,9 @@ export const Orders = {
   lightPreset(i) { const p = LIGHT_PRESETS[i]; LIGHTS.forEach((l) => { A.sim.lights[l[0]] = p[1].includes(l[0]); }); logOrder('Đèn hàng hải: ' + p[0].toLowerCase(), 'light'); }
 };
 
+// tàu mắc bẫy trong đảo thì mọi khẩu lệnh không có tác dụng, chỉ hiện lại lời nhắc
+for (const k of Object.keys(Orders)) { const f = Orders[k]; Orders[k] = (...a) => { if (trapped()) { if (A.hooks.trap) A.hooks.trap(); return undefined; } return f(...a); }; }
+
 const DT = 0.1;
 export function helmCmd() {
   const s = A.sim, h = s.helm; if (h.mode === 'rudder' || h.target === null) return h.ord;
@@ -183,7 +193,11 @@ export function substep() {
   } else W.dyn = [];
   const ext = externalForces(W, S, M, s.anchors, s.lines, Math.max(h, 1), DT, s.info);
   if (s.info.hitShip && String(s.info.hitShip).startsWith('tr:') && s.info.hit > 0.08) { const id = +String(s.info.hitShip).slice(3); s.traffic.bump(id); if (!s.hitTr || s.t - s.hitTr > 20) { s.hitTr = s.t; const v = s.traffic.list.find((q) => q.id === id); logOrder('VA CHẠM ' + (v ? v.name : 'TÀU KHÁC').toUpperCase(), 'alarm'); } }
+  const p0 = { x: S.x, y: S.y, psi: S.psi };
   stepShip(S, M, ctrl, env, ext, DT);
+  // đảo / bờ chặn thân tàu: dừng ngoài mép đất, báo động, bài vẫn chạy tiếp
+  const vh = shoreStep((x, y) => W.landAt(x, y), ringOf(M), p0, S, s.shore, s.t, DT);
+  if (vh > 0.05 && !(s.t - s.shoreLog < 20)) { s.shoreLog = s.t; logOrder('VA VÀO ĐẢO', 'alarm'); if (A.hooks.shoreHit) A.hooks.shoreHit(); }
   s.sq = squat(M, Math.abs(S.u) / KN, Math.max(h, M.d)); s.ukc = h - M.d - s.sq;
   if (s.ukc < 0) { S.u *= 0.6; S.v *= 0.6; S.r *= 0.6; if (!s.aground) { s.aground = true; logOrder('TÀU MẮC CẠN', 'alarm'); } } else if (s.ukc > 0.3) s.aground = false;
   s.t += DT;

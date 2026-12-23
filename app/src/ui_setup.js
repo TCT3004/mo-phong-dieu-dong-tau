@@ -15,6 +15,7 @@ import { inside } from './geo/poly.js';
 import { DATUMS } from './geo/datum.js';
 import { FLAG_MODES } from './flags.js';
 import { defaultEnv, tideAt, envWaveL } from './world.js';
+import { waveK } from './motion.js';
 import { QUALITY } from './view3d.js';
 import { openWindage } from './windage.js';
 import { openShipDraw } from './ui_shipdraw.js';
@@ -125,6 +126,8 @@ export async function findWater(r) {
   for (let k = 0; k < 150; k++) for (let i = -k; i <= k; i++) for (const [dx, dy] of [[i, -k], [i, k], [-k, i], [k, i]]) { const x = c[0] + dx * st, y = c[1] + dy * st; if (ok(x, y)) return [x, y]; }
   return c;
 }
+// sang tab 2 với công cụ «Vị trí xuất phát» bật sẵn
+export function pickStart() { tool = 'start'; A.hooks.go('chart'); $$('#toolBtns button').forEach((b) => b.classList.toggle('pri', b.dataset.tool === 'start')); $('#chartHint').textContent = HINT.start; }
 function fitAll() {
   const rs = CS.catalog.records.filter((r) => r.ready); if (!rs.length || !cv) return;
   let x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18;
@@ -370,7 +373,7 @@ function clickChart(p, dbl, shift) {
   else if (tool === 'sound') { uiPrompt('Độ sâu tại điểm này (m, so với số 0 hải đồ):', '8').then((v) => { if (v !== null && isFinite(num(v, NaN))) { const o = { x, y, d: num(v, 0) }; W.objs.sounds.push(o); selObj = { t: 'sound', o }; objsChanged(); } }); }
   else if (tool === 'bollard') { let bb = -1, bs = 0, bd = 1e9; W.objs.berths.forEach((b, bi) => { const a = W.alongBerth(bi, x, y); if (a && a.d < bd) { bd = a.d; bb = bi; bs = a.s; } }); if (bb >= 0 && bd / cv.mPerPx() < 20) { const b = W.objs.berths[bb]; ensureBols(b, bb).push(bs); b.bols.sort((p, q) => p - q); selObj = { t: 'berth', o: b }; objsChanged(); } }
   else if (tool === 'route') { let r = selRoute(); if (!r) { W.objs.routes = W.objs.routes || []; W.objs.routes.push({ name: 'Tuyến ' + (W.objs.routes.length + 1), pts: [] }); W.objs.routeSel = W.objs.routes.length - 1; r = selRoute(); } r.pts.push([x, y]); objsChanged(); }
-  else if (tool === 'start') { W.start = { x, y, hdg: num(startPos().hdg, 0) }; saveObjs(); if (A.sim && A.sim.t < 2 && A.hooks.resetToStart) A.hooks.resetToStart(false); drawChart(); drawSide(); if (A.hooks.envChanged) A.hooks.envChanged(); }
+  else if (tool === 'start') { W.start = { x, y, hdg: num(startPos().hdg, 0) }; saveObjs(); if (A.sim && A.sim.t < 2 && A.hooks.resetToStart) A.hooks.resetToStart(false); drawChart(); drawSide(); if (A.hooks.envChanged) A.hooks.envChanged(); A.hooks.startPicked(); }
   else if (tool === 'measure') { if (!meas || meas.length === 2) meas = [[x, y]]; else meas.push([x, y]); drawChart(); }
   else if (tool === 'ship') { const hit = shipAt(cv, p); if (hit && $('#msMode') && $('#msMode').value !== 'along') { selObj = { t: 'ship', o: hit }; drawChart(); drawSide(); return; } placeNew(x, y).then((sh) => { if (sh) { selObj = { t: 'ship', o: sh }; objsChanged(); } }); }
   else {
@@ -462,7 +465,7 @@ export function initEnv() {
       t.value = exDateStr().split('-').reverse().join('/'); saveEnv(); refreshTide(); return;
     }
     if (k === 'startTime') { e[k] = t.value; saveEnv(); refreshTide(); return; }
-    if (k === 'startPre') { const q = (W.objs.starts || [])[+t.value]; if (!q || t.value === '') return; W.start = { x: q.x, y: q.y, hdg: q.hdg || 0 }; saveObjs(); if (A.sim && A.sim.t < 2 && A.hooks.resetToStart) A.hooks.resetToStart(false); initEnv(); return; }
+    if (k === 'startPre') { const q = (W.objs.starts || [])[+t.value]; if (!q || t.value === '') return; W.start = { x: q.x, y: q.y, hdg: q.hdg || 0 }; saveObjs(); if (A.sim && A.sim.t < 2 && A.hooks.resetToStart) A.hooks.resetToStart(false); initEnv(); A.hooks.startPicked(); return; }
     if (k === 'waveL') { e.waveL = Math.max(5, Math.min(600, num(t.value, envWaveL(e)))); saveEnv(); initEnv(); return; }
     if (k === 'startHdg') { A.W.start = Object.assign({}, startPos(), { hdg: ((num(t.value, 0) % 360) + 360) % 360 }); saveObjs(); if (A.sim && A.sim.t < 2 && A.hooks.resetToStart) A.hooks.resetToStart(false); return; }
     e[k] = t.dataset.t || t.tagName === 'SELECT' ? t.value : num(t.value, e[k]); saveEnv();
@@ -487,7 +490,7 @@ export function initEnv() {
     saveEnv(); initEnv();
   };
   $('#saveStart').onclick = () => { const nm = $('#f_startName').value.trim(); if (!nm || !W.start) { $('#f_startName').focus(); return; } const st = W.objs.starts || (W.objs.starts = []), q = { name: nm, x: W.start.x, y: W.start.y, hdg: W.start.hdg || 0 }, i = st.findIndex((o) => o.name === nm); if (i >= 0) st[i] = q; else st.push(q); saveObjs(); initEnv(); };
-  $('#pickStart').onclick = () => { tool = 'start'; A.hooks.go('chart'); $$('#toolBtns button').forEach((b) => b.classList.toggle('pri', b.dataset.tool === 'start')); $('#chartHint').textContent = HINT.start; };
+  $('#pickStart').onclick = pickStart;
   $('#goBtn').onclick = () => A.hooks.startScenario();
   $('#tideIn').onchange = async (ev) => { const f = ev.target.files[0]; ev.target.value = ''; if (!f) return; try { await importTide(JSON.parse(await f.text()), f.name); } catch (err) { uiAlert('Không mở được file: ' + err.message); } };
   if ($('#tideDel')) $('#tideDel').onclick = async () => { if (!(await uiConfirm('Xóa bảng thủy triều đã nhập? App sẽ dùng triều nhập tay cho tới khi nhập lại file.'))) return; A.tide = null; saveTide(); initEnv(); };
@@ -550,12 +553,11 @@ export function initSet() {
   <div class="muted" style="margin-top:8px">Thấp: mặt nước phẳng, địa hình thô, nhẹ nhất. Cao (đề xuất cho RTX 3050): mặt nước có sóng và phản chiếu, địa hình mịn hơn. Tối đa: địa hình mịn nhất, hình nét hơn. Thấy giật thì hạ một mức.</div></section>
   <section class="card" style="flex:1 1 300px;max-width:420px"><h2>Cỡ giao diện (theo màn hình)</h2><div class="seg" id="uiSeg" style="display:flex;flex-wrap:wrap">${[['auto', 'Tự vừa màn hình'], [70, '70%'], [80, '80%'], [90, '90%'], [100, '100%'], [110, '110%'], [125, '125%']].map((o) => `<button data-u="${o[0]}" class="${String(s.uiScale) === String(o[0]) ? 'on' : ''}" style="flex:1 1 auto">${o[1]}</button>`).join('')}</div><div class="muted" style="margin-top:8px">«Tự vừa màn hình»: app tự thu phóng để tab Điều động nằm gọn trong một màn hình, không phải cuộn. Màn hình đang là <b>${screen.width} × ${screen.height}</b>, cửa sổ ${innerWidth} × ${innerHeight}. Chữ nhỏ quá thì chọn mức % lớn hơn.</div></section>
   <section class="card" style="flex:1 1 300px;max-width:420px"><h2>Sóng & chuyển động tàu</h2>
-    <label class="lbl" for="rollSpeed" style="display:block">Tốc độ lắc của tàu ×<b id="rollSpeedV">${s.rollSpeed || 4}</b></label><input type="range" id="rollSpeed" min="1" max="6" step="0.5" value="${s.rollSpeed || 4}" style="width:100%">
-    <div class="muted" style="margin-top:6px">Tốc độ lắc lớn hơn thì tàu bám theo mặt sóng nhanh hơn. Bước sóng chỉnh ở tab 4 (Môi trường).</div></section>
+    <label class="lbl" for="waveK" style="display:block">Nhịp sóng và lắc ×<b id="waveKV">${waveK(s)}</b></label><input type="range" id="waveK" min="1" max="4" step="0.5" value="${waveK(s)}" style="width:100%">
+    <div class="muted" style="margin-top:6px">Sóng chạy và tàu lắc nhanh hơn bấy nhiêu lần so với thật (×1 = đúng thật). Giờ bài, tốc độ tàu và dòng chảy không đổi. Bước sóng, độ cao sóng chỉnh ở tab 4 (Môi trường).</div></section>
   <section class="card" style="flex:1 1 300px;max-width:420px"><h2>Âm thanh</h2><div class="lbl" style="margin-bottom:4px">Kiểu chuông tàu</div><div class="flex" style="gap:6px;align-items:center;margin-bottom:10px"><div class="seg" id="bellSeg">${[['electric', 'Chuông điện 6 inch (reng reng)'], ['brass', 'Chuông đồng (gõ)']].map((b) => `<button data-b="${b[0]}" class="${(s.bellType || 'electric') === b[0] ? 'on' : ''}">${b[1]}</button>`).join('')}</div><button class="btn sm" id="bellTry">Nghe thử</button></div>${[['volMaster', 'Âm lượng chung'], ['volEngine', 'Tiếng máy'], ['volBell', 'Còi, chuông & báo động'], ['volEnv', 'Mưa, gió & sấm']].map((v) => `<div class="fld" style="margin-bottom:8px"><label for="${v[0]}">${v[1]}: <b id="${v[0]}V">${s[v[0]]}</b>%</label><input type="range" id="${v[0]}" min="0" max="100" step="5" value="${s[v[0]]}"></div>`).join('')}<div class="muted">Âm thanh bật sau lần bấm đầu tiên vào màn Điều động.</div></section>
   <section class="card" style="flex:1 1 300px;max-width:420px"><h2>Dữ liệu</h2><div class="muted">Thông số tàu, kịch bản, các đối tượng vẽ trên hải đồ, kho hải đồ (ảnh đã chia ô) và bài đã ghi được lưu ngay trên máy này. App chạy hoàn toàn không cần mạng.</div><div class="kv" style="margin-top:8px"><span>Kho hải đồ</span><b id="dataUse">…</b></div><button class="btn warn sm" id="wipe" style="margin-top:10px">Xóa toàn bộ dữ liệu đã lưu</button></section></div>`;
   $('#qSeg').onclick = (e) => { const q = e.target.dataset.q; if (!q) return; s.quality = q; saveSet(); initSet(); A.hooks.qualityChanged(); };
-  for (const id of ['rollSpeed']) $('#' + id).oninput = (e) => { s[id] = +e.target.value; $('#' + id + 'V').textContent = s[id]; saveSet(); };
   $('#bellSeg').onclick = (e) => { const b = e.target.dataset.b; if (!b) return; s.bellType = b; saveSet(); A.hooks.volChanged(); initSet(); };
   $('#bellTry').onclick = () => { A.snd.init(); A.hooks.volChanged(); A.snd.bell(1.5); };
   $('#uiSeg').onclick = (e) => { const u = e.target.dataset.u; if (!u) return; s.uiScale = u === 'auto' ? 'auto' : +u; saveSet(); A.hooks.scaleChanged(); initSet(); };

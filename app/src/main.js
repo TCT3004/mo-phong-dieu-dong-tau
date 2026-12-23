@@ -1,10 +1,12 @@
-import { A, $, $$, clock, newSim, substep, DT, sunEl, appWind, saveSet, rebuildModel, loadObjs, checkOrigin, refreshDepth } from './app.js';
+import { A, $, $$, clock, newSim, substep, DT, sunEl, appWind, saveSet, rebuildModel, loadObjs, checkOrigin, refreshDepth, trapped } from './app.js';
+import { uiConfirm } from './dialog.js';
+import { waveK } from './motion.js';
 import { CS, ensureAround } from './chartsys.js';
 import { View3D } from './view3d.js';
 import { getFleetShip } from './fleet.js';
 import { Sound } from './audio.js';
 import { windageState } from './windage.js';
-import { initShip, initChart, initEnv, initSet, drawChart, initCharts, chartView, pdfChartAdded, pdfTest } from './ui_setup.js';
+import { initShip, initChart, initEnv, initSet, drawChart, pickStart, initCharts, chartView, pdfChartAdded, pdfTest } from './ui_setup.js';
 import { shipDrawTest } from './ui_shipdraw.js';
 import { initRun, rebuildRun, uiTick, runState, lineSegs3D, paneCvs, consoleFrame, fillRoutes, runKey } from './ui_run.js';
 import { initReplay, replayFrame, saveSession, restoreSessions, R } from './ui_replay.js';
@@ -31,6 +33,12 @@ function go(tab) {
   if (tab === 'rep') initReplay();
   if (tab !== 'run' && A.sim) A.sim.running = false;
   mountGL(); hdr();
+}
+// đặt điểm xuất phát trong đảo: tàu nằm im, không nhận lệnh; nhắc chọn lại
+let trapOpen = false;
+function showTrap() {
+  if (trapOpen) return; trapOpen = true;
+  uiConfirm('Điểm xuất phát nằm trong đảo, tàu không đi đâu được.\nChọn lại vị trí xuất phát nhé.', { title: 'Mắc bẫy rồi nhé!', ok: 'Chọn lại', cancel: 'Để vậy' }).then((ok) => { trapOpen = false; if (ok) pickStart(); });
 }
 // địa hình 3D quanh tàu
 let terrGen = 0;
@@ -60,6 +68,11 @@ window.addEventListener('resize', applyScale);
 Object.assign(A.hooks, {
   go, mountGL, scaleChanged: applyScale,
   simReset() { if (A.snd) A.snd.alarm(false); },
+  // va vào đảo: phát báo động chung (tắt bằng nút «Tắt báo động»), bài vẫn chạy
+  shoreHit() { A.sim.alarm = true; A.snd.alarm(true); },
+  trap: showTrap,
+  // vừa chọn vị trí xuất phát: nạp độ sâu quanh đó rồi xem có rơi vào đảo không
+  startPicked() { const s = A.sim; if (!s || s.t >= 2) return; ensureAround(s.S.x, s.S.y, 3000).then(() => { if (A.sim === s && trapped()) showTrap(); }); },
   shipEdited() { initShip(); A.hooks.shipChanged(); },
   shipTab() { initShip(); },
   resetToStart(save) { if (save) saveSession(); newSim(); if (A.view) A.view.buildShip(A.M); rebuildRun(); hdr(); A.hooks.chartsChanged(); },
@@ -82,6 +95,8 @@ restoreSessions(); initCharts();
 // gốc tọa độ dời (bắt đầu bài mới / tàu đi xa): dựng lại cảnh 3D theo gốc mới
 CS.originSubs.add(() => { if (A.view) { A.view.buildObjects(A.W); A.view.terrC = null; } });
 
+// đồng hồ riêng của sóng: chạy nhanh gấp «Nhịp sóng và lắc» (Cài đặt, mặc định ×2) lần giờ bài; giờ bài, tốc độ tàu, dòng chảy không đổi
+const wv = { sim: null, last: 0, wt: 0 };
 let last = performance.now(), acc = 0, lastUi = 0, lastEns = -1e9, ensPos = null;
 // giữ lưới độ sâu quanh tàu (±50 km, đủ cho radar 24 Hl) và địa hình 3D theo tàu
 function keepWorld(ts) {
@@ -101,12 +116,16 @@ function frame(ts) {
   for (const v of CS.views) if (v.dirty && v.redraw && v.cv.offsetParent) v.redraw();
   if (A.tab === 'run' || A.tab === 'chart') keepWorld(ts);
   if (A.tab === 'run') {
+    if (s.running && trapped()) { s.running = false; hdr(); showTrap(); }
     if (s.running) { acc += dtR * s.speed; let n = 0; while (acc >= DT && n < 90) { substep(); acc -= DT; n++; } if (n >= 90) acc = 0; if (checkOrigin()) hdr(); }
     if (A.view) {
       const ds = s.day0 + s.t, e = s.e;
       A.view.setSegs(lineSegs3D()); A.view.setTraffic(s.traffic ? s.traffic.list : []);
       const aw = appWind(e, s.S);
-      A.view.update({ x: s.S.x, y: s.S.y, psi: s.S.psi, delta: s.S.delta }, runState.view, { awTo: aw.to, awKn: aw.kn, sunEl: sunEl(ds, A.env.light), sunAz: 2 * Math.PI * (ds / 86400), vis: e.vis, tide: e.tide, waveH: e.waveH, waveD: e.waveD, waveT: e.waveT, rain: e.rain, cloud: e.cloud, flash: e.flash, bolt: e.wx ? e.wx.bolt : null, wDir: e.wDir, wKn: e.wKn, rollK: A.set.rollSpeed, t: s.t, lights: s.lights, daySec: ds, spd: s.S.u, prop: s.S.n.reduce((a, b) => a + b, 0) / s.S.n.length / (A.M.nMax || 1) });
+      // vị trí và nhịp sóng vẽ tới đúng lúc này (phần giờ chưa đủ một bước 0,1 s thì nối tiếp theo tốc độ) nên hình không giật theo bước tính
+      const S = s.S, tS = s.t + acc, sn = Math.sin(S.psi), cs = Math.cos(S.psi), vE = S.u * sn + S.v * cs + S.cE, vN = S.u * cs - S.v * sn + S.cN;
+      if (wv.sim !== s) { wv.sim = s; wv.last = tS; } wv.wt += Math.max(0, tS - wv.last) * waveK(A.set); wv.last = tS;
+      A.view.update({ x: S.x + vE * acc, y: S.y + vN * acc, psi: S.psi + S.r * acc, delta: S.delta }, runState.view, { wt: wv.wt, awTo: aw.to, awKn: aw.kn, sunEl: sunEl(ds, A.env.light), sunAz: 2 * Math.PI * (ds / 86400), vis: e.vis, tide: e.tide, waveH: e.waveH, waveD: e.waveD, waveT: e.waveT, rain: e.rain, cloud: e.cloud, flash: e.flash, bolt: e.wx ? e.wx.bolt : null, wDir: e.wDir, wKn: e.wKn, t: tS, lights: s.lights, daySec: ds, spd: s.S.u, prop: s.S.n.reduce((a, b) => a + b, 0) / s.S.n.length / (A.M.nMax || 1) });
       A.view.anchors3D(s.anchors, s.h);
       A.view.render(runState.view === 'bridge' ? paneCvs() : null);
     }

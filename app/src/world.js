@@ -37,13 +37,20 @@ export class World {
     if (q.z !== null) { const hc = q.rec.dm && q.rec.dm.hc ? q.rec.dm.hc : 3; return { c: q.z > hc - 0.05 ? 0 : q.z >= 0 ? 1 : Math.max(2, q.cls), z: q.z }; }
     return { c: q.cls, z: q.cls === 0 ? null : -(q.rec.classDepth || DEF_CLASS_DEPTH)[q.cls] };
   }
-  // độ sâu hải đồ (m, dương là dưới số 0 hải đồ; âm là đất/bãi cạn)
-  depthAt(x, y) {
+  // cạnh cầu bến mà điểm nằm trong vùng nước trước cầu (vùng này luôn là nước), null nếu không có
+  berthWater(x, y) {
     for (const s of this.segs) {
       if (s.ship) continue;
       const t = (x - s.ax) * s.tx + (y - s.ay) * s.ty, sd = (x - s.ax) * s.nx + (y - s.ay) * s.ny;
-      if (t > -15 && t < s.len + 15 && sd > -6 && sd < 60) return s.depth;
+      if (t > -15 && t < s.len + 15 && sd > -6 && sd < 60) return s;
     }
+    return null;
+  }
+  // đất (đảo, hòn, bờ) theo hải đồ, trừ vùng nước trước cầu bến — rào chắn cứng của tàu mình (shore.js)
+  landAt(x, y) { const q = sampleWorld(x, y); return !!q.rec && q.cls === 0 && !this.berthWater(x, y); }
+  // độ sâu hải đồ (m, dương là dưới số 0 hải đồ; âm là đất/bãi cạn)
+  depthAt(x, y) {
+    const s = this.berthWater(x, y); if (s) return s.depth;
     const q = sampleWorld(x, y); if (!q.rec) return this.noChartDepth;
     if (q.z !== null) return -q.z; // tờ đã đọc số độ sâu / độ cao: lưới z
     return (q.rec.classDepth || DEF_CLASS_DEPTH)[q.cls];

@@ -8,6 +8,8 @@ import { buildFit } from './shipdraw/fittings.js';
 import { Acc } from './shipdraw/prims.js';
 import { makeFlags } from './flags.js';
 import { Wake } from './wake.js';
+import { ShipMotion, waveFit } from './motion.js';
+import { DeckWater } from './deckwater.js';
 import { buildScenery } from './scenery.js';
 import { MooredView } from './moored3d.js';
 import { TrafficView } from './traffic3d.js';
@@ -43,7 +45,7 @@ export class View3D {
     this.scene.add(this.sun.target);
     this.glow = glowTex(); this.time = 0;
     this.look = { yaw: 0, pitch: 0, fov: 55, dist: 1 };
-    this.mkWater(); this.mkRain(); this.mkBolt(); this.wake = new Wake(THREE, this.scene);
+    this.mkWater(); this.mkRain(); this.mkBolt(); this.wake = new Wake(THREE, this.scene); this.dw = new DeckWater(THREE, this.scene, q);
     this.shipG = new THREE.Group(); this.scene.add(this.shipG);
     this.terrain = null; this.objG = new THREE.Group(); this.scene.add(this.objG);
     this.lineG = new THREE.Group(); this.scene.add(this.lineG); this.linePool = [];
@@ -96,6 +98,9 @@ export class View3D {
           float th=k*dot(D,p)-om*uT+uWa[i].z; float c=cos(th); d.x+=Q*A*D.x*c; d.z+=Q*A*D.y*c; d.y+=A*sin(th); }
         w.xyz+=d; vW=w.xyz; vH=d.y; vec4 mvPosition=viewMatrix*w; gl_Position=projectionMatrix*mvPosition;\n#include <fog_vertex>\n}`,
       fragmentShader: `#include <common>\n#include <fog_pars_fragment>\n${GER} uniform vec3 uDeep; uniform vec3 uSky; uniform vec3 uSun; uniform float uSunI; uniform vec3 uCam; uniform float uHs; uniform float uSpec; uniform sampler2D uNm; uniform vec4 uD1; uniform vec4 uD2; uniform vec4 uTile; uniform float uStr; varying vec3 vW; varying float vH;
+      float hs(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+      float ns(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hs(i),hs(i+vec2(1.0,0.0)),f.x),mix(hs(i+vec2(0.0,1.0)),hs(i+vec2(1.0,1.0)),f.x),f.y); }
+      float fbm(vec2 p){ float a=0.5, s=0.0; for(int i=0;i<5;i++){ s+=a*ns(p); p=mat2(0.8,0.6,-0.6,0.8)*p*2.03; a*=0.52; } return s; } // xoay mỗi lớp cho khỏi thành ô vuông
       void main(){ vec2 p=vW.xz; float fp=max(length(fwidth(p)),0.02); vec3 N=vec3(0.0);
         for(int i=0;i<8;i++){ vec2 D=uWd[i].xy; float k=uWd[i].z, om=uWd[i].w, L=6.2832/k; float att=1.0-smoothstep(L*0.1,L*0.3,fp); float A=uWa[i].x*att, Q=uWa[i].y;
           float th=k*dot(D,p)-om*uT+uWa[i].z; float c=cos(th); N.x+=D.x*k*A*c; N.z+=D.y*k*A*c; N.y+=Q*k*A*sin(th); }
@@ -107,7 +112,10 @@ export class View3D {
         vec3 n=normalize(vec3(-N.x,1.0-N.y,-N.z)); vec3 v=normalize(uCam-vW);
         float f=pow(1.0-max(dot(n,v),0.0),3.0); vec3 c=mix(uDeep,uSky,0.08+0.85*f);
         float crest=clamp(vH/(uHs*0.45+0.05),-1.0,1.0); c*=0.86+0.22*crest; c+=vec3(0.03,0.07,0.07)*max(crest,0.0)*uSunI;
-        float foam=smoothstep(1.2,2.6,uHs)*smoothstep(0.55,0.95,crest)*(0.5+0.5*sin(p.x*0.9+p.y*1.3+uT)); c=mix(c,vec3(0.86,0.9,0.92)*(0.35+0.65*uSunI),foam*0.55);
+        // bọt trắng ở đỉnh sóng to: mảng loang lổ kéo dài theo sóng, tan dần xuống sườn sau; ở xa lấy trung bình cho khỏi lấm tấm
+        float rough=smoothstep(1.2,3.2,uHs); if(rough>0.0&&crest>0.1){ vec2 q=vec2(dot(p,D)*0.55,dot(p,Dp)*0.2)-vec2(uT*0.5,0.0); float nf=fbm(q+0.6*vec2(ns(p*0.13),ns(p.yx*0.17))), fine=fbm(p*1.1-D*uT*0.6+1.7*vec2(ns(p*0.7),ns(p.yx*0.8+3.0)));
+          float w=smoothstep(0.6-0.12*rough,0.98,nf*0.62+0.5*crest-0.08)*(0.2+0.9*smoothstep(0.34,0.78,fine)); w=mix(w,0.22*smoothstep(0.5,1.0,crest),smoothstep(0.8,4.0,fp));
+          c=mix(c,vec3(0.88,0.92,0.94)*(0.3+0.7*uSunI),clamp(w*rough,0.0,0.8)); }
         vec3 h=normalize(v+uSun); c+=uSunI*uSpec*pow(max(dot(n,h),0.0),160.0)*vec3(1.0,0.95,0.8);
         gl_FragColor=vec4(c,1.0);\n#include <fog_fragment>\n}` });
     this.water = new THREE.Mesh(geo, mat); this.water.frustumCulled = false;
@@ -155,7 +163,9 @@ export class View3D {
     const C = { sideP: COL.R, sideS: COL.G, nuc: COL.R, deck: 0xffe08a }, Z = { sideP: 4, sideS: 4, stern: 4, nuc: 4, deck: 9 };
     this.navL = {}; for (const l of geom.lights) (this.navL[l.key] || (this.navL[l.key] = [])).push(lp(C[l.key] || COL.W, l, Z[l.key] || 5));
     const f = geom.flag; this.flags = makeFlags(g, M.p.flags || 'hq', geom.dims.L, f.x, f.z - T, f.span);
-    this.wake.setShip(g, { L: geom.dims.L, B: geom.dims.B, xa: H.xa, xf: H.xf }, (x) => H.yAt(Math.max(H.xa, Math.min(H.xf, x)), T, 1));
+    const cx = (x) => Math.max(H.xa, Math.min(H.xf, x)), dm = { L: geom.dims.L, B: geom.dims.B, xa: H.xa, xf: H.xf };
+    this.wake.setShip(g, dm, (x) => H.yAt(cx(x), T, 1));
+    this.dw.setShip(g, dm, (x) => H.zTop(cx(x)) - T, (x) => H.yAt(cx(x), H.zTop(cx(x)), 1), { x: e.x, z: e.z - T }); // nước tràn boong theo đúng mặt boong, thượng tầng của mô hình
   }
   buildShip(M, anchors) {
     const g = this.shipG; this.dropAnchors(false); g.clear(); this.shipGeom = null; this.flags = null; this.spin = []; this.steer = []; this.modelAnch = []; this.anchMap = null;
@@ -178,7 +188,9 @@ export class View3D {
     const mast2 = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, 7, 6), new THREE.MeshLambertMaterial({ color: 0xc9d2d8 })); mast2.position.set(0, fb + shh + 3.5, -(sx + sl * 0.1)); g.add(mast2);
     this.dim = { L, B, fb, shh, bridgeX: sx + sl / 2 + 0.6, eye: fb + shh - 1.6 };
     this.flags = makeFlags(g, M.p.flags || 'hq', L, sx + sl * 0.1, fb + shh + 6.4, 0.5);
-    this.wake.setShip(g, { L, B, xa: -L / 2, xf: L / 2 }, (x) => { const u = (x - L * 0.3) / (L * 0.2); return u > 0 ? hb * Math.max(0, 1 - u * u) : hb; });
+    const hw = (x) => { const u = (x - L * 0.3) / (L * 0.2); return u > 0 ? hb * Math.max(0, 1 - u * u) : hb; };
+    this.wake.setShip(g, { L, B, xa: -L / 2, xf: L / 2 }, hw);
+    this.dw.setShip(g, { L, B, xa: -L / 2, xf: L / 2 }, () => fb, hw, { x: this.dim.bridgeX, z: this.dim.eye });
     const lp = (c, x, y, z, s) => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, color: c, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); sp.position.set(x, y, z); sp.scale.setScalar(s || 5); sp.visible = false; g.add(sp); return sp; };
     const bz = -(sx + sl * 0.3);
     this.navL = { mast1: [lp(COL.W, 0, fb + fmh + 0.3, -fmx)], mast2: [lp(COL.W, 0, fb + shh + 7, -(sx + sl * 0.1))], sideP: [lp(COL.R, -B * 0.52, fb + shh - 2, bz, 4)], sideS: [lp(COL.G, B * 0.52, fb + shh - 2, bz, 4)],
@@ -331,14 +343,12 @@ export class View3D {
   update(st, view, e) {
     this.view = view; this.time = e.t;
     const d = this.dim || { L: 100, B: 16, fb: 4, shh: 10, bridgeX: -30, eye: 12 };
-    // tàu chòng chành theo sóng: lấy cao độ sóng ở mũi, lái, hai mạn rồi làm trễ theo quán tính thân tàu
-    this.setWaves(e.waveH || 0, e.waveD || 0, e.waveT || 6, e.waveLen || 1, e.t || 0, st.x, -st.y);
-    const sn0 = Math.sin(st.psi), cs0 = Math.cos(st.psi), W2 = (bx, by) => this.waveH(st.x + bx * sn0 + by * cs0, -(st.y + bx * cs0 - by * sn0), e.t);
-    const hb = W2(d.L * 0.42, 0), hs = W2(-d.L * 0.42, 0), hp = W2(0, -d.B / 2), hst = W2(0, d.B / 2), hc = W2(0, 0);
-    const mo = this.mo || (this.mo = { t: e.t, z: 0, p: 0, r: 0 }), dt = Math.max(0, Math.min(0.25, e.t - mo.t)); mo.t = e.t;
-    const tz = (hb + hs + hp + hst + hc) / 5 * 0.85, tp = Math.atan2(hb - hs, d.L * 0.84) * 0.8, tr = Math.atan2(hst - hp, d.B) * 1.4;
-    if (dt === 0 && Math.abs(mo.z - tz) > 3) { mo.z = tz; mo.p = tp; mo.r = tr; }
-    const mk = Math.max(0.25, e.rollK || 1); mo.z += (tz - mo.z) * Math.min(1, dt * mk / 1.2); mo.p += (tp - mo.p) * Math.min(1, dt * mk / 1.5); mo.r += (tr - mo.r) * Math.min(1, dt * mk / 2.2);
+    // tàu chòng chành theo sóng: mặt sóng dọc thân tàu + quán tính (motion.js)
+    // e.wt: đồng hồ sóng (chạy nhanh hơn giờ bài theo «Nhịp sóng và lắc»), e.tm: đồng hồ chuyển động của tàu
+    const wt = this.wt = e.wt === undefined ? e.t || 0 : e.wt, tm = e.tm === undefined ? e.t || 0 : e.tm, wave = (x, z) => this.waveH(x, z, wt);
+    this.setWaves(e.waveH || 0, e.waveD || 0, e.waveT || 6, e.waveLen || 1, wt, st.x, -st.y);
+    const sn0 = Math.sin(st.psi), cs0 = Math.cos(st.psi), W2 = (bx, by) => wave(st.x + bx * sn0 + by * cs0, -(st.y + bx * cs0 - by * sn0));
+    const mo = (this.mo || (this.mo = new ShipMotion())).step(waveFit(W2, d.L, d.B), d.L, d.B, tm);
     this.shipG.position.set(st.x, mo.z, -st.y); this.shipG.rotation.set(mo.p, -st.psi, mo.r, 'YXZ');
     if (this.flags) { const to = e.awTo !== undefined ? e.awTo : ((e.wDir || 0) + 180) * Math.PI / 180; this.flags.update(e.t || 0, to - st.psi, e.awKn !== undefined ? e.awKn : e.wKn || 0); }
     this.shipG.updateMatrixWorld(true);
@@ -358,13 +368,14 @@ export class View3D {
     const sdist = Math.max(150, (this.dim ? this.dim.L : 100) * 3);
     this.sun.position.copy(sd.clone().multiplyScalar(sdist).add(this.shipG.position)); this.sun.target.position.copy(this.shipG.position); this.sun.target.updateMatrixWorld();
     this.scene.environmentIntensity = 0.05 + 0.4 * day; if (this.shadows) this.r.shadowMap.needsUpdate = true;
-    this.wake.update(this.shipG, st, e, day, (x, z, t) => this.waveH(x, z, t), this.wU.uHs.value);
+    this.wake.update(this.shipG, st, e, day, wave, this.wU.uHs.value);
+    { const ws = (e.wKn || 0) * 0.5144, wd = (e.wDir || 0) * Math.PI / 180; this.dw.update(tm, this.shipG, wave, { spd: e.spd || 0, wx: -Math.sin(wd) * ws, wz: Math.cos(wd) * ws, light: day, sky: fogC, vh: this.canvas.height }); }
     for (const m of this.spin) m.rotation.y = -(e.t || 0) * m.userData.spin * Math.PI / 30;
     for (const m of this.steer) m.rotation.y = (st.delta || 0) * Math.PI / 180; // bánh lái: góc lái (°), phải dương
     const dark = day0 < 0.55; // đèn theo độ cao mặt trời, không theo mây
     if (this.scen && this.scen.userData.night) this.scen.userData.night.visible = dark;
-    if (this.W) this.moored.update(this.W, e, dark, (x, z, t) => this.waveH(x, z, t));
-    this.traffic.update(this.trList, e, dark, (x, z, t) => this.waveH(x, z, t), this.cam.position, e.vis, day);
+    if (this.W) this.moored.update(this.W, e, dark, wave, tm);
+    this.traffic.update(this.trList, e, dark, wave, this.cam.position, e.vis, day, tm);
     // đèn hàng hải tàu mình: góc chiếu theo COLREG — phương vị camera nhìn từ từng đèn trong hệ tàu (X mạn phải, −Z mũi), mờ dần ở mép góc chiếu
     { this.shipG.updateMatrixWorld(); const cl = (this._cv3 || (this._cv3 = new THREE.Vector3())).copy(this.cam.position); this.shipG.worldToLocal(cl);
       for (const k in this.navL) { const on = !!(e.lights && e.lights[k]) && dark;
@@ -381,7 +392,7 @@ export class View3D {
       m.halo.visible = m.refl.visible = show;
       if (show) {
         m.halo.position.copy(m.sp.position); m.halo.scale.setScalar((2.2 + 0.25 * m.hgt) * haloK);
-        const yw = this.waveH(o.x, -o.y, e.t) + 0.12, len = Math.min(60, 6 + dc * 0.05) * (1 + 0.6 * Math.min(2, this.wU.uHs.value)), ang = Math.atan2(-dxc, -dzc);
+        const yw = wave(o.x, -o.y) + 0.12, len = Math.min(60, 6 + dc * 0.05) * (1 + 0.6 * Math.min(2, this.wU.uHs.value)), ang = Math.atan2(-dxc, -dzc);
         m.refl.position.set(o.x - dxc / dc * len * 0.5, yw, -o.y - dzc / dc * len * 0.5); m.refl.rotation.set(0, ang, 0); m.refl.scale.set(Math.max(1.2, m.hgt * 0.22), 1, len);
       }
     }
@@ -415,7 +426,7 @@ export class View3D {
         for (let i = 0; i < 26; i++) { pts.push(new THREE.Vector3(x, 1400 * (1 - i / 25), z)); x += (Math.random() - 0.5) * 110; z += (Math.random() - 0.5) * 110; }
         this.bolt.geometry.dispose(); this.bolt.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.1), 60, Math.max(3, bo.dist / 900), 4, false); }
       this.bolt.visible = true; this.bolt.material.opacity = Math.min(1, fl * 1.3); } else this.bolt.visible = false;
-    this.wU.uT.value = e.t; this.wU.uSky.value.copy(fogC); this.wU.uDeep.value.setRGB(0.02 + 0.03 * day, 0.05 + 0.15 * day, 0.08 + 0.2 * day); this.wU.uSun.value.copy(sd); this.wU.uSunI.value = day; this.wU.uCam.value.copy(c.position);
+    this.wU.uT.value = wt; this.wU.uSky.value.copy(fogC); this.wU.uDeep.value.setRGB(0.02 + 0.03 * day, 0.05 + 0.15 * day, 0.08 + 0.2 * day); this.wU.uSun.value.copy(sd); this.wU.uSunI.value = day; this.wU.uCam.value.copy(c.position);
   }
   // hướng nhìn tính trong hệ tọa độ tàu (đi theo lắc dọc / lắc ngang của tàu)
   aim(c, sp, ry) {
@@ -435,7 +446,7 @@ export class View3D {
         r.setViewport(x0, 0, ws[i], ph); r.setScissor(x0, 0, ws[i], ph);
         c.aspect = ws[i] / ph; c.fov = 2 * Math.atan(Math.tan(hfs[i] / 2) / c.aspect) * 180 / Math.PI; c.up.set(0, 1, 0);
         this.aim(c, sp, yaws[i]);
-        c.updateProjectionMatrix(); r.render(this.scene, c); x0 += ws[i];
+        c.updateProjectionMatrix(); r.render(this.scene, c); this.dw.drawGlass(r, x0 * pr, ws[i] * pr, ph * pr, i); x0 += ws[i];
       }
       r.setScissorTest(false);
       // dời cả cụm 3 ô theo hướng nhìn: nhìn sang phải thì ô trượt sang trái (độ / điểm ảnh theo ô giữa)
@@ -452,7 +463,7 @@ export class View3D {
     const w = cv.clientWidth | 0, h = cv.clientHeight | 0; if (!w || !h) return;
     if (cv.width !== Math.round(w * pr) || cv.height !== Math.round(h * pr)) { r.setPixelRatio(pr); r.setSize(w, h, false); c.aspect = w / h; c.updateProjectionMatrix(); }
     r.setScissorTest(false); r.setViewport(0, 0, w, h); if (c.aspect !== w / h) { c.aspect = w / h; c.updateProjectionMatrix(); }
-    r.render(this.scene, c);
+    r.render(this.scene, c); if (this.view === 'bridge') this.dw.drawGlass(r, 0, w * pr, h * pr, 3);
   }
 }
 export { body2w };

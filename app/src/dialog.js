@@ -9,7 +9,7 @@ function open(kind, msg, opt = {}) {
     const prev = document.activeElement, d = document.createElement('div');
     d.className = 'uidlg'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');
     const lines = esc(msg).split('\n').map((l) => `<p>${l || '&nbsp;'}</p>`).join('');
-    d.innerHTML = `<div class="uidlg-box"><div class="uidlg-msg">${lines}</div>${kind === 'prompt' ? `<input class="uidlg-in" value="${esc(opt.def === undefined ? '' : opt.def)}" aria-label="Giá trị">` : ''}
+    d.innerHTML = `<div class="uidlg-box">${opt.title ? `<div class="uidlg-ttl">${esc(opt.title)}</div>` : ''}<div class="uidlg-msg">${lines}</div>${kind === 'prompt' ? `<input class="uidlg-in" value="${esc(opt.def === undefined ? '' : opt.def)}" aria-label="Giá trị">` : ''}
       <div class="uidlg-btn">${kind === 'alert' ? '' : `<button class="btn" data-r="0">${esc(opt.cancel || 'Hủy')}</button>`}<button class="btn ${opt.danger ? 'warn' : 'pri'}" data-r="1">${esc(opt.ok || 'Đồng ý')}</button></div></div>`;
     document.body.appendChild(d);
     const inp = d.querySelector('.uidlg-in'), okB = d.querySelector('[data-r="1"]');
