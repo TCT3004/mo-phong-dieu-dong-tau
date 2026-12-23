@@ -152,7 +152,7 @@ Default section order:
 - Tàu khác trên luồng chỉ là xà lan, tàu cá, cùng lắm vài tàu hàng nhỏ — không đưa tàu lớn / tàu công vào luồng nhỏ
 - Đảo là rào chắn cứng: va vào thì tàu dừng, báo động, bài chạy tiếp. Đặt điểm xuất phát trong đảo là trò vui, không phải lỗi: báo «Mắc bẫy rồi nhé!», tàu không làm được gì, bảo chọn lại (không tự dời đi chỗ khác). Không sửa các công thức vật lý, mắc cạn
 - Sóng to phải đánh lên mặt boong và trùm lên mũi; sóng rất to thì nước tạt lên kính buồng lái rồi chảy hết sau vài giây
-- Không làm (người dùng đã bảo): cầu bắc qua sông; ghi chỗ chạm (mũi / giữa / lái) trong báo mắc cạn; squat để nguyên như hiện tại; vỏ tàu tấm thép / rỉ, vân boong, vát mép (vỏ như hiện tại là đẹp); tối ưu bàn vẽ 2D ảnh lớn, dựng mô hình bằng worker nền
+- Không làm (người dùng đã bảo): bắn vũ khí (ngoài mục đích điều động, pháo / súng chỉ là chi tiết trên mô hình); cầu bắc qua sông; ghi chỗ chạm (mũi / giữa / lái) trong báo mắc cạn; squat để nguyên như hiện tại; vỏ tàu tấm thép / rỉ, vân boong, vát mép (vỏ như hiện tại là đẹp); tối ưu bàn vẽ 2D ảnh lớn, dựng mô hình bằng worker nền
 - Người dùng muốn bàn trước, khi nào bảo «làm» mới làm (trừ khi nói làm luôn)
 
 ## Child DOX Index
