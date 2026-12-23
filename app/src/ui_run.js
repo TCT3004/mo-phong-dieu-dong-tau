@@ -21,7 +21,7 @@ let mini = null, radar = null, mapScale = 4, panel = 'day', lastLog = -1, built 
 const mapOff = { x: 0, y: 0 }, routeSt = {}, telDrag = {};
 let fogNext = 0;
 const VIEWS = [['bridge', 'Buồng lái'], ['wingP', 'Cánh gà trái'], ['wingS', 'Cánh gà phải'], ['top', 'Trên cao'], ['follow', 'Bám theo tàu']];
-export const runState = { view: 'bridge' };
+export const runState = { view: 'bridge', bn: '', cast: false }; // bn: dòng báo đang hiện (màn hình chiếu hiện theo)
 const rT = (a) => { const r = Math.round(a); return r < 0 ? 'Trái ' + -r + '°' : r > 0 ? 'Phải ' + r + '°' : '0°'; };
 const seg = (el, opts, cur, cb) => { el.innerHTML = opts.map((o) => `<button data-v="${o[0]}" class="${String(o[0]) === String(cur) ? 'on' : ''}">${o[1]}</button>`).join(''); el.onclick = (e) => { const v = e.target.dataset.v; if (v !== undefined) cb(v); }; };
 const cpos = (cv, e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
@@ -30,6 +30,7 @@ const curRoute = () => { const o = A.W.objs, i = o.routeSel; return o.routes && 
 
 export function initRun() {
   $('#p-run').innerHTML = `
+  <div class="castbar" id="castBar" style="display:none"></div>
   <div class="band br" id="band">
     <div class="glhold" id="glHold3"></div>
     <div class="wins"><div class="win wl"><canvas id="pw0"></canvas></div><div class="win wc"><canvas id="pw1"></canvas></div><div class="win wr"><canvas id="pw2"></canvas></div></div>
@@ -81,7 +82,7 @@ export function initRun() {
         <div class="muted" style="line-height:1.25;font-size:11px">Vô lăng<br><b class="mono" id="whOrd" style="color:#FFB547;font-size:12px"></b><br>Bánh lái<br><b class="mono" id="whAct" style="color:#E6EDF2;font-size:12px"></b></div></div>
     </section>
     <section class="cc panc">
-      <div class="flex" style="gap:5px;padding:6px 6px 0;flex-wrap:nowrap"><button class="btn sm" id="hornBtn" style="flex:1;touch-action:none">Còi (giữ)</button><button class="btn sm" id="bellBtn" style="flex:1;touch-action:none">Chuông (giữ)</button><button class="btn sm warn" id="alarmBtn" style="flex:1">Báo động</button></div>
+      <div class="flex" id="sigRow" style="gap:5px;padding:6px 6px 0;flex-wrap:nowrap"><button class="btn sm" id="hornBtn" style="flex:1;touch-action:none">Còi (giữ)</button><button class="btn sm" id="bellBtn" style="flex:1;touch-action:none">Chuông (giữ)</button><button class="btn sm warn" id="alarmBtn" style="flex:1">Báo động</button></div>
       <div class="seg" id="panSeg"></div>
       <div id="panBody"></div>
     </section>
@@ -221,7 +222,7 @@ function drawPanel() {
     const key = 'neo' + s.anchors.map((a) => a.id).join();
     if (built !== key) {
       built = key;
-      el.innerHTML = `<div class="muted" style="margin-bottom:6px">Độ sâu nước <b id="aH" class="mono" style="color:#E6EDF2"></b> · kéo lê: xích ≈ 1,5× độ sâu · đứng neo: xích ≥ 3× độ sâu</div>` + s.anchors.map((a) => `<div class="rowi"><div class="flex" style="gap:6px;align-items:center;flex-wrap:nowrap"><b style="white-space:nowrap">${a.name}</b><div class="seg" id="aLv${a.id}" title="Tốc độ tời khi thả, thả kéo lê và kéo neo" style="flex:0 0 auto">${[1, 2].map((k) => `<button data-act="anchor" data-id="${a.id}" data-do="lv${k}" style="padding:0 6px">Cấp ${k}</button>`).join('')}</div><span class="pill" id="aS${a.id}" style="margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;padding:1px 6px"></span></div><div style="display:flex;align-items:center;gap:8px;margin:4px 0"><span class="mono" style="font-size:15px;font-weight:600;white-space:nowrap"><span id="aC${a.id}">0</span> <span class="muted">/ ${num(A.p.chainLen, 0)} m xích</span></span><div class="bar" style="flex:1"><i id="aB${a.id}"></i></div><span class="muted" id="aR${a.id}" style="white-space:nowrap"></span></div><div class="grid" style="grid-template-columns:1fr 1.15fr 1.3fr .75fr 1fr;gap:4px">${[['drop', 'Thả neo', 'Thả bằng tời theo cấp đang chọn'], ['free', 'Thả tự do', 'Nhả phanh cho neo rơi tự do; neo chạm đáy thì xích chạy chậm lại — bấm Hãm để dừng'], ['dredge', 'Thả kéo lê', 'Thả đến khoảng 1,5× độ sâu rồi tự hãm'], ['brake', 'Hãm', 'Hãm phanh tời giữ xích'], ['heave', 'Kéo neo', 'Kéo bằng tời theo cấp đang chọn']].map((d) => `<button class="btn sm" data-act="anchor" data-id="${a.id}" data-do="${d[0]}" title="${d[2]}" style="padding:0 2px;white-space:nowrap;font-size:11.5px;min-height:28px">${d[1]}</button>`).join('')}</div></div>`).join('') + '<div id="aWarn" class="note bad" style="display:none;margin-top:6px;font-weight:700"></div>';
+      el.innerHTML = `<div class="muted" style="margin-bottom:6px">Độ sâu nước <b id="aH" class="mono" style="color:#E6EDF2"></b> · kéo lê: xích ≈ 1,5× độ sâu · đứng neo: xích ≥ 3× độ sâu</div>` + s.anchors.map((a) => `<div class="rowi ank"><div class="flex" style="gap:6px;align-items:center;flex-wrap:nowrap"><b style="white-space:nowrap">${a.name}</b><div class="seg" id="aLv${a.id}" title="Tốc độ tời khi thả, thả kéo lê và kéo neo" style="flex:0 0 auto">${[1, 2].map((k) => `<button data-act="anchor" data-id="${a.id}" data-do="lv${k}" style="padding:0 6px">Cấp ${k}</button>`).join('')}</div><span class="pill" id="aS${a.id}" style="margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;padding:1px 6px"></span></div><div style="display:flex;align-items:center;gap:8px;margin:4px 0"><span class="mono" style="font-size:15px;font-weight:600;white-space:nowrap"><span id="aC${a.id}">0</span> <span class="muted">/ ${num(A.p.chainLen, 0)} m xích</span></span><div class="bar" style="flex:1"><i id="aB${a.id}"></i></div><span class="muted" id="aR${a.id}" style="white-space:nowrap"></span></div><div class="grid" style="grid-template-columns:1fr 1.15fr 1.3fr .75fr 1fr;gap:4px">${[['drop', 'Thả neo', 'Thả bằng tời theo cấp đang chọn'], ['free', 'Thả tự do', 'Nhả phanh cho neo rơi tự do; neo chạm đáy thì xích chạy chậm lại — bấm Hãm để dừng'], ['dredge', 'Thả kéo lê', 'Thả đến khoảng 1,5× độ sâu rồi tự hãm'], ['brake', 'Hãm', 'Hãm phanh tời giữ xích'], ['heave', 'Kéo neo', 'Kéo bằng tời theo cấp đang chọn']].map((d) => `<button class="btn sm" data-act="anchor" data-id="${a.id}" data-do="${d[0]}" title="${d[2]}" style="padding:0 2px;white-space:nowrap;font-size:11.5px;min-height:28px">${d[1]}</button>`).join('')}</div></div>`).join('') + '<div id="aWarn" class="note bad" style="display:none;margin-top:6px;font-weight:700"></div>';
     }
     $('#aH').textContent = Math.max(0, s.h).toFixed(1) + ' m'; let warn = '';
     for (const a of s.anchors) {
@@ -270,7 +271,8 @@ function drawPanel() {
   }
 }
 
-export function uiTick() {
+// vis: tab 3 đang hiện (đang chiếu 3D mà ở tab khác thì chỉ tính dòng báo, tín hiệu sương mù)
+export function uiTick(vis = true) {
   const s = A.sim, S = s.S, M = A.M, d = derived(), e = s.e;
   const set = (id, v) => { const el = $('#' + id); if (el && el.textContent !== v) el.textContent = v; };
   const hd = ((d.hdg % 360) + 360) % 360, hdT = (hd >= 359.95 ? 0 : hd).toFixed(1).padStart(5, '0') + '°';
@@ -312,8 +314,8 @@ export function uiTick() {
   else if (s.info.hitShip && s.info.hit > 0.08) bt = String(s.info.hitShip).startsWith('tr:') ? 'VA CHẠM ' + trName(s.info.hitShip).toUpperCase() : 'VA CHẠM TÀU ĐẬU';
   else if (s.info.hit > 0.25) bt = 'VA CẦU MẠNH — tốc độ áp cầu ' + (s.info.hit * 100).toFixed(0) + ' cm/s';
   else if (performance.now() < flashT) { bt = flashMsg; cls = ''; }
-  else if (!s.running) { bt = 'ĐANG TẠM DỪNG — bấm ▶ ở góc trên để chạy'; cls = ''; }
-  bn.style.display = bt ? 'block' : 'none'; bn.className = 'note ' + cls; bn.textContent = bt;
+  else if (!s.running && !runState.cast) { bt = 'ĐANG TẠM DỪNG — bấm ▶ ở góc trên để chạy'; cls = ''; }
+  bn.style.display = bt ? 'block' : 'none'; bn.className = 'note ' + cls; bn.textContent = bt; runState.bn = cls === 'bad' ? bt : !s.running ? 'TẠM DỪNG' : bt;
   $('#band').classList.toggle('br', runState.view === 'bridge');
   fogSignals(s, d);
   $('#alarmBtn').classList.toggle('on', s.alarm); set('alarmBtn', s.alarm ? 'Tắt báo động' : 'Báo động');
@@ -337,6 +339,7 @@ export function uiTick() {
   }
   set('markInfo', mt); { const e = $('#rFoot'), h = rf || '<div class="muted">Bấm lên radar để đo phương vị, khoảng cách. Bấm vào tàu khác để xem CPA, TCPA. Chuột phải để bỏ.</div>'; if (e._h !== h) { e._h = h; e.innerHTML = h; } }
   set('rRange', String(radar.range).replace('.', ',') + ' Hl');
+  if (!vis) return;
   const night = sunEl(s.day0 + s.t, A.env.light) < 4; $('#band').classList.toggle('night', night);
   drawTape(hd, s.helm.mode !== 'rudder' ? s.helm.target : null, night); drawMini(d, night); drawPanel();
 }
@@ -373,7 +376,7 @@ function fogSignals(s, d) {
   else if (Math.abs(d.stw) > 0.3 || s.steps.some((id) => id !== 'st')) { A.snd.hornSeq('L'); fogNext = s.t + 120; logOrder('Tín hiệu sương mù: 1 tiếng dài (đang chạy)', 'signal'); }
   else { A.snd.hornSeq('LL'); fogNext = s.t + 120; logOrder('Tín hiệu sương mù: 2 tiếng dài (đã dừng)', 'signal'); }
 }
-function drawTape(hd, tgt, night) {
+export function drawTape(hd, tgt, night) {
   const c = $('#tape'), g = c.getContext('2d'), w = 900, h = 66, ppd = w / 60, fg = night ? '#FFFFFF' : '#0B1116';
   g.clearRect(0, 0, w, h); g.fillStyle = night ? 'rgba(0,0,0,.45)' : 'rgba(205,211,217,.55)'; g.beginPath(); g.roundRect(0, 0, w, h, 12); g.fill();
   g.textAlign = 'center'; const card = { 0: 'B', 90: 'Đ', 180: 'N', 270: 'T' };

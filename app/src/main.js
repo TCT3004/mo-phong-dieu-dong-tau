@@ -1,6 +1,8 @@
 import { A, $, $$, clock, newSim, substep, DT, sunEl, appWind, saveSet, rebuildModel, loadObjs, checkOrigin, refreshDepth, trapped } from './app.js';
 import { uiConfirm } from './dialog.js';
 import { waveK } from './motion.js';
+import { initCast, castFrame, castIdle, castOn, castHides3D } from './ui_cast.js';
+import { castRole, startCastClient } from './cast_client.js';
 import { CS, ensureAround } from './chartsys.js';
 import { View3D } from './view3d.js';
 import { getFleetShip } from './fleet.js';
@@ -13,15 +15,16 @@ import { initReplay, replayFrame, saveSession, restoreSessions, R } from './ui_r
 
 const TABS = [['ship', '1 · Thông số tàu'], ['chart', '2 · Cảng & luồng (hải đồ)'], ['run', '3 · Điều động'], ['env', '4 · Môi trường & kịch bản'], ['rep', '5 · Xem lại'], ['set', 'Cài đặt']];
 $('#app').innerHTML = `<header class="hdr"><div><h1>MÔ PHỎNG ĐIỀU ĐỘNG TÀU</h1><div class="sub" id="hdrSub"></div></div><nav class="tabs" id="tabs" aria-label="Các tab">${TABS.map((t) => `<button data-tab="${t[0]}">${t[1]}</button>`).join('')}</nav>
-<div style="display:flex;align-items:center;gap:8px"><div class="mono" id="hdrClock" style="font-size:16px;font-weight:600;padding:6px 10px;background:#111A20;border:1px solid #22303A;border-radius:6px">00:00:00</div><button class="btn" id="runBtn" aria-label="Chạy / tạm dừng" title="Chạy / tạm dừng (phím cách)" style="min-width:44px">▶</button><div class="seg" id="spdSeg"></div></div></header>
+<div style="display:flex;align-items:center;gap:8px"><button class="btn" id="castBtn" title="Chiếu cảnh 3D ra TV hoặc Pad, laptop làm bàn điều khiển">Chiếu 3D</button><div class="mono" id="hdrClock" style="font-size:16px;font-weight:600;padding:6px 10px;background:#111A20;border:1px solid #22303A;border-radius:6px">00:00:00</div><button class="btn" id="runBtn" aria-label="Chạy / tạm dừng" title="Chạy / tạm dừng (phím cách)" style="min-width:44px">▶</button><div class="seg" id="spdSeg"></div></div></header>
 <div id="alarmBar" role="alert">BÁO ĐỘNG CHUNG ĐANG PHÁT — bấm «Tắt báo động» để dừng</div>
-${TABS.map((t) => `<main class="pane" id="p-${t[0]}"></main>`).join('')}`;
+${TABS.map((t) => `<main class="pane" id="p-${t[0]}"></main>`).join('')}<div id="castPan" style="display:none"></div>`;
 
 A.snd = new Sound();
-function mkView() {
+// bare: màn hình chiếu — dựng khung nhìn và tàu, địa hình / cầu bến nhận từ laptop
+function mkView(bare) {
   if (A.gl) A.gl.remove();
   A.gl = document.createElement('canvas'); A.gl.className = 'gl';
-  try { A.view = new View3D(A.gl, A.set.quality); A.view.buildShip(A.M); terrain(); A.view.buildObjects(A.W); refreshMoored(); }
+  try { A.view = new View3D(A.gl, A.set.quality); A.view.buildShip(A.M); if (bare !== true) { terrain(); A.view.buildObjects(A.W); refreshMoored(); } }
   catch (e) { A.view = null; console.error(e); }
   mountGL();
 }
@@ -31,7 +34,7 @@ function go(tab) {
   if (tab === 'chart') requestAnimationFrame(() => drawChart());
   if (tab === 'env') initEnv();
   if (tab === 'rep') initReplay();
-  if (tab !== 'run' && A.sim) A.sim.running = false;
+  if (tab !== 'run' && A.sim && !(castOn() && tab !== 'rep')) A.sim.running = false; // đang chiếu 3D thì sang tab khác bài vẫn chạy (trừ tab Xem lại)
   mountGL(); hdr();
 }
 // đặt điểm xuất phát trong đảo: tàu nằm im, không nhận lệnh; nhắc chọn lại
@@ -51,7 +54,7 @@ function hdr() {
   $('#spdSeg').innerHTML = [1, 2, 4, 8].map((k) => `<button data-v="${k}" class="${s.speed === k ? 'on' : ''}">×${k}</button>`).join('');
 }
 $('#tabs').onclick = (e) => { const t = e.target.dataset.tab; if (t) go(t); };
-$('#runBtn').onclick = () => { if (A.tab !== 'run') go('run'); A.sim.running = !A.sim.running; A.snd.init(); hdr(); };
+$('#runBtn').onclick = () => { if (A.tab !== 'run' && !(castOn() && A.tab !== 'rep')) go('run'); A.sim.running = !A.sim.running; A.snd.init(); hdr(); };
 $('#spdSeg').onclick = (e) => { const v = e.target.dataset.v; if (v) { A.sim.speed = +v; hdr(); } };
 document.addEventListener('pointerdown', () => { if (A.tab === 'run') A.snd.init(); }, { passive: true });
 // phím tắt ở tab 3: phím cách chạy / tạm dừng; mũi tên trái/phải chế độ lái; lên/xuống nấc máy
@@ -64,7 +67,7 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('keyup', (e) => { if (A.tab === 'run' && e.code === 'Space' && !typing(e.target)) e.preventDefault(); }, true);
 
 function applyScale() { const u = A.set.uiScale, z = u === 'auto' || !u ? Math.max(0.55, Math.min(1.15, Math.min(innerWidth / 1500, innerHeight / 860))) : u / 100; document.body.style.zoom = z; $('#app').style.height = (innerHeight / z) + 'px'; $('#app').style.width = (innerWidth / z) + 'px'; }
-window.addEventListener('resize', applyScale);
+if (!castRole()) window.addEventListener('resize', applyScale);
 Object.assign(A.hooks, {
   go, mountGL, scaleChanged: applyScale,
   simReset() { if (A.snd) A.snd.alarm(false); },
@@ -88,10 +91,15 @@ Object.assign(A.hooks, {
   startScenario() { saveSession(); newSim(); if (A.view) A.view.buildShip(A.M); rebuildRun(); go('run'); A.sim.running = true; A.snd.init(); hdr(); A.hooks.chartsChanged(); }
 });
 
-applyScale(); rebuildModel(); loadObjs(); newSim();
-initShip(); initChart(); initRun(); initEnv(); initSet(); mkView(); A.hooks.volChanged();
-go('run');
-restoreSessions(); initCharts();
+if (castRole()) { // trang màn hình chiếu (TV / Pad): chỉ dựng khung tab 3 rồi nhận số liệu từ laptop
+  rebuildModel(); newSim(); initRun(); A.tab = 'run'; $('#p-run').classList.add('on');
+  startCastClient({ mkView: () => mkView(true) });
+} else {
+  applyScale(); rebuildModel(); loadObjs(); newSim();
+  initShip(); initChart(); initRun(); initEnv(); initSet(); mkView(); A.hooks.volChanged();
+  go('run'); initCast();
+  restoreSessions(); initCharts();
+}
 // gốc tọa độ dời (bắt đầu bài mới / tàu đi xa): dựng lại cảnh 3D theo gốc mới
 CS.originSubs.add(() => { if (A.view) { A.view.buildObjects(A.W); A.view.terrC = null; } });
 
@@ -114,27 +122,32 @@ function frame(ts) {
   requestAnimationFrame(frame);
   const dtR = Math.min(0.1, (ts - last) / 1000); last = ts; const s = A.sim;
   for (const v of CS.views) if (v.dirty && v.redraw && v.cv.offsetParent) v.redraw();
-  if (A.tab === 'run' || A.tab === 'chart') keepWorld(ts);
-  if (A.tab === 'run') {
+  const live = A.tab === 'run' || (castOn() && A.tab !== 'rep'); // đang chiếu: bài chạy ở mọi tab trừ Xem lại
+  if (live || A.tab === 'chart') keepWorld(ts);
+  if (live) {
     if (s.running && trapped()) { s.running = false; hdr(); showTrap(); }
     if (s.running) { acc += dtR * s.speed; let n = 0; while (acc >= DT && n < 90) { substep(); acc -= DT; n++; } if (n >= 90) acc = 0; if (checkOrigin()) hdr(); }
     if (A.view) {
       const ds = s.day0 + s.t, e = s.e;
-      A.view.setSegs(lineSegs3D()); A.view.setTraffic(s.traffic ? s.traffic.list : []);
+      const segs = lineSegs3D(), trl = s.traffic ? s.traffic.list : [];
+      A.view.setSegs(segs); A.view.setTraffic(trl);
       const aw = appWind(e, s.S);
       // vị trí và nhịp sóng vẽ tới đúng lúc này (phần giờ chưa đủ một bước 0,1 s thì nối tiếp theo tốc độ) nên hình không giật theo bước tính
       const S = s.S, tS = s.t + acc, sn = Math.sin(S.psi), cs = Math.cos(S.psi), vE = S.u * sn + S.v * cs + S.cE, vN = S.u * cs - S.v * sn + S.cN;
       if (wv.sim !== s) { wv.sim = s; wv.last = tS; } wv.wt += Math.max(0, tS - wv.last) * waveK(A.set); wv.last = tS;
-      A.view.update({ x: S.x + vE * acc, y: S.y + vN * acc, psi: S.psi + S.r * acc, delta: S.delta }, runState.view, { wt: wv.wt, awTo: aw.to, awKn: aw.kn, sunEl: sunEl(ds, A.env.light), sunAz: 2 * Math.PI * (ds / 86400), vis: e.vis, tide: e.tide, waveH: e.waveH, waveD: e.waveD, waveT: e.waveT, rain: e.rain, cloud: e.cloud, flash: e.flash, bolt: e.wx ? e.wx.bolt : null, wDir: e.wDir, wKn: e.wKn, t: tS, lights: s.lights, daySec: ds, spd: s.S.u, prop: s.S.n.reduce((a, b) => a + b, 0) / s.S.n.length / (A.M.nMax || 1) });
+      const st = { x: S.x + vE * acc, y: S.y + vN * acc, psi: S.psi + S.r * acc, delta: S.delta }, ve = { wt: wv.wt, awTo: aw.to, awKn: aw.kn, sunEl: sunEl(ds, A.env.light), sunAz: 2 * Math.PI * (ds / 86400), vis: e.vis, tide: e.tide, waveH: e.waveH, waveD: e.waveD, waveT: e.waveT, rain: e.rain, cloud: e.cloud, flash: e.flash, bolt: e.wx ? e.wx.bolt : null, wDir: e.wDir, wKn: e.wKn, t: tS, lights: s.lights, daySec: ds, spd: s.S.u, prop: s.S.n.reduce((a, b) => a + b, 0) / s.S.n.length / (A.M.nMax || 1) };
+      A.view.update(st, runState.view, ve);
       A.view.anchors3D(s.anchors, s.h);
-      A.view.render(runState.view === 'bridge' ? paneCvs() : null);
+      if (A.tab === 'run' && !castHides3D()) A.view.render(runState.view === 'bridge' ? paneCvs() : null);
+      castFrame(ts, { st, e: ve, segs, tr: trl, anchors: s.anchors, h: s.h });
     }
     if (s.wx) for (const ev of s.wx.takeEvents()) A.snd.thunder(ev.dist, s.speed);
     if (s.traffic) for (const ev of s.traffic.takeEvents()) A.snd.hornFar(ev.pat, Math.hypot(ev.x - s.S.x, ev.y - s.S.y)); // còi tàu khác (đổi hướng, sương mù)
-    consoleFrame(dtR);
-    if (ts - lastUi > 150) { lastUi = ts; uiTick(); $('#hdrClock').textContent = clock(s.day0 + s.t); $('#runBtn').textContent = s.running ? '⏸' : '▶'; $('#alarmBar').style.display = s.alarm ? 'block' : 'none'; const M = A.M; A.snd.engine(s.S.n.reduce((a, b) => a + Math.abs(b), 0) / M.nE / M.nMax); A.snd.weather(s.e.rain || 0, s.e.wKn || 0); }
+    if (A.tab === 'run') consoleFrame(dtR);
+    if (ts - lastUi > 150) { lastUi = ts; uiTick(A.tab === 'run'); $('#hdrClock').textContent = clock(s.day0 + s.t); $('#runBtn').textContent = s.running ? '⏸' : '▶'; $('#alarmBar').style.display = s.alarm ? 'block' : 'none'; const M = A.M; A.snd.engine(s.S.n.reduce((a, b) => a + Math.abs(b), 0) / M.nE / M.nMax); A.snd.weather(s.e.rain || 0, s.e.wKn || 0); }
   } else if (A.tab === 'rep') replayFrame(dtR);
-  if (A.tab !== 'run' && A.snd.amb) A.snd.weather(0, 0);
+  if (!live && A.snd.amb) A.snd.weather(0, 0);
+  if (A.tab === 'rep') castIdle(ts, 'Laptop đang xem lại bài');
 }
-requestAnimationFrame(frame);
+if (!castRole()) requestAnimationFrame(frame);
 window.__A = A; window.__R = R; window.__W = windageState; window.__chartView = chartView; window.__CS = CS; window.__pdf = pdfTest; window.__sd = shipDrawTest;

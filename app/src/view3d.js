@@ -33,6 +33,7 @@ function glowTex() {
 export class View3D {
   constructor(canvas, q) {
     this.canvas = canvas; this.q = QUALITY[q] || QUALITY.high; this.qn = q;
+    this.ver = { ship: 0, terr: 0, objs: 0 }; this.terrRaw = null; this.mooredP = {}; // số lần dựng lại từng phần: màn hình chiếu xem để biết phải lấy bản mới (cast.js)
     this.r = new THREE.WebGLRenderer({ canvas, antialias: q !== 'low', preserveDrawingBuffer: true });
     // bóng đổ (chỉ quanh tàu): mức Thấp tắt; vẽ bóng một lần mỗi khung hình dù buồng lái vẽ 3 ô
     this.shadows = q !== 'low'; this.r.shadowMap.enabled = this.shadows; this.r.shadowMap.type = THREE.PCFSoftShadowMap; this.r.shadowMap.autoUpdate = false;
@@ -168,7 +169,7 @@ export class View3D {
     this.dw.setShip(g, dm, (x) => H.zTop(cx(x)) - T, (x) => H.yAt(cx(x), H.zTop(cx(x)), 1), { x: e.x, z: e.z - T }); // nước tràn boong theo đúng mặt boong, thượng tầng của mô hình
   }
   buildShip(M, anchors) {
-    const g = this.shipG; this.dropAnchors(false); g.clear(); this.shipGeom = null; this.flags = null; this.spin = []; this.steer = []; this.modelAnch = []; this.anchMap = null;
+    this.ver.ship++; const g = this.shipG; this.dropAnchors(false); g.clear(); this.shipGeom = null; this.flags = null; this.spin = []; this.steer = []; this.modelAnch = []; this.anchMap = null;
     if (M.p.model && M.p.model.parts && M.p.model.parts.length) { try { this.buildShipModel(M); return; } catch (e) { console.error('Không dựng được mô hình tàu', e); g.clear(); } }
     const L = M.loa, B = M.B, D = +M.p.D || M.d * 1.6, T = M.d, fb = D - T;
     const sh = new THREE.Shape(); const hb = B / 2, bow = L / 2, st = -L / 2;
@@ -198,32 +199,40 @@ export class View3D {
       deck: [lp(0xffe08a, 0, fb + 6, -L * 0.15, 9), lp(0xffe08a, 0, fb + 6, -L * 0.3, 9), lp(0xffe08a, 0, fb + 6, 0, 9)], nuc: [lp(COL.R, 0, fb + shh + 6, -(sx + sl * 0.1), 4), lp(COL.R, 0, fb + shh + 4, -(sx + sl * 0.1), 4)] };
   }
   // địa hình dựng quanh (cx, cy) từ các tờ hải đồ đang có: lưới mịn gần tàu, thưa dần ra xa (tới tầm nhìn xa của mức chất lượng)
-  buildTerrain(W, cx = 0, cy = 0) {
+  // raw: lưới đã lấy mẫu sẵn (màn hình chiếu nhận từ laptop), không có thì lấy mẫu từ hải đồ rồi giữ lại ở terrRaw để gửi đi
+  buildTerrain(W, cx = 0, cy = 0, raw = null) {
     if (this.terrain) { this.scene.remove(this.terrain); this.terrain.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); this.terrain = null; this.scen = null; }
     const [D, d0, dMax, f1, F1] = this.q.ter, F = Math.min(this.q.far, 26000);
     // vùng rất mịn quanh tàu (viền đảo / mép luồng sát hải đồ), ra ngoài bước lưới tăng dần tới d0 rồi tới dMax
-    this.terrC = [cx, cy]; this.terrD = f1 ? Math.min(D, F1 * 1.3) : D;
+    this.terrC = [cx, cy]; this.terrD = f1 ? Math.min(D, F1 * 1.3) : D; this.ver.terr++; this.terrRaw = null;
+    if (raw) { if (raw.n) this.meshTerrain(W, raw); return; }
     if (!W.hasCharts()) return;
     const axis = [0];
     if (f1) { for (let x = f1; x <= F1; x += f1) axis.push(x); for (let st = f1, x = axis[axis.length - 1]; st < d0;) { st = Math.min(d0, st * 1.06); x += st; axis.push(x); } }
     for (let x = axis[axis.length - 1] + d0; x <= D; x += d0) axis.push(x);
     for (let st = d0, x = axis[axis.length - 1]; x < F;) { st = Math.min(dMax, st * 1.12); x += st; axis.push(x); }
     const ax = [...axis.slice(1).reverse().map((v) => -v), ...axis], n = ax.length, xs = ax.map((v) => cx + v), ys = ax.map((v) => cy + v);
-    const cls = new Uint8Array(n * n), dep = new Float32Array(n * n), dist = new Float32Array(n * n), zz = new Float32Array(n * n).fill(NaN); let any = false;
+    const cls = new Uint8Array(n * n), dep = new Float32Array(n * n), zz = new Float32Array(n * n).fill(NaN); let any = false;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const o = j * n + i, q = sampleWorld(xs[i], ys[j]); let c = q.rec ? q.cls : 4;
       if (q.rec && q.z !== null) { zz[o] = q.z; const hc = q.rec.dm && q.rec.dm.hc ? q.rec.dm.hc : 3; c = q.z > hc - 0.05 ? 0 : q.z >= 0 ? 1 : c < 2 ? 2 : c; } // tờ đã đọc số: lớp theo độ cao thật
-      cls[o] = c; dep[o] = q.rec ? (q.z !== null ? -q.z : (q.rec.classDepth || DEF_CLASS_DEPTH)[c]) : W.noChartDepth; dist[o] = c === 0 ? 1e9 : 0; if (c < 2) any = true;
+      cls[o] = c; dep[o] = q.rec ? (q.z !== null ? -q.z : (q.rec.classDepth || DEF_CLASS_DEPTH)[c]) : W.noChartDepth; if (c < 2) any = true;
     }
     if (!any) return;
     // trước mép cầu bến là nước sâu theo «Độ sâu trước bến» (như world.depthAt); dưới tàu đậu cũng là nước — không để bãi cạn / đất hải đồ nổi lên dưới tàu
     { const rng = (arr, lo, hi) => { let a = 0, b = arr.length - 1; while (a < b && arr[a + 1] < lo) a++; while (b > a && arr[b - 1] > hi) b--; return [a, b]; };
-      const wet = (x0, x1, y0, y1, test, d) => { const [i0, i1] = rng(xs, x0, x1), [j0, j1] = rng(ys, y0, y1); for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { if (!test(xs[i], ys[j])) continue; const o = j * n + i; if (cls[o] < 2) cls[o] = 4; dep[o] = Math.max(cls[o] < 2 ? 0 : dep[o], d); dist[o] = 0; } };
+      const wet = (x0, x1, y0, y1, test, d) => { const [i0, i1] = rng(xs, x0, x1), [j0, j1] = rng(ys, y0, y1); for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { if (!test(xs[i], ys[j])) continue; const o = j * n + i; if (cls[o] < 2) cls[o] = 4; dep[o] = Math.max(cls[o] < 2 ? 0 : dep[o], d); } };
       const back = Math.min(22, d0 * 1.05); // ô đất ngay sau mép cầu cũng hạ xuống (khối cầu bến che), để sườn đất không lấn ra trước mép cầu
       for (const g of W.segs) { if (g.ship) continue; const F = 70, E = 15, px = [g.ax - g.tx * E, g.bx + g.tx * E, g.ax - g.tx * E + g.nx * F, g.bx + g.tx * E + g.nx * F], py = [g.ay - g.ty * E, g.by + g.ty * E, g.ay - g.ty * E + g.ny * F, g.by + g.ty * E + g.ny * F];
         wet(Math.min(...px), Math.max(...px), Math.min(...py), Math.max(...py), (x, y) => { const t = (x - g.ax) * g.tx + (y - g.ay) * g.ty, sd = (x - g.ax) * g.nx + (y - g.ay) * g.ny; return t > -E && t < g.len + E && sd > -back && sd < F; }, g.depth); }
       for (const sh of W.objs.ships || []) { const p = sh.hdg * Math.PI / 180, sn = Math.sin(p), cs = Math.cos(p), R = sh.L / 2 + 8;
         wet(sh.x - R, sh.x + R, sh.y - R, sh.y + R, (x, y) => { const dx = x - sh.x, dy = y - sh.y; return Math.abs(dx * sn + dy * cs) < sh.L / 2 + 6 && Math.abs(dx * cs - dy * sn) < sh.B / 2 + 6; }, sh.T + 2); } }
+    this.terrRaw = { n, cx, cy, ax: Float32Array.from(ax), cls, dep, zz, Df: axis[Math.floor(D / d0)] || D };
+    this.meshTerrain(W, this.terrRaw);
+  }
+  // dựng lưới địa hình từ lưới mẫu { n, cx, cy, ax: khoảng cách tới tâm từng hàng, cls: lớp, dep: độ sâu, zz: độ cao đọc từ hải đồ (NaN: chưa đọc) }
+  meshTerrain(W, raw) {
+    const { n, cx, cy, cls, dep, zz } = raw, xs = Array.from(raw.ax, (v) => cx + v), ys = Array.from(raw.ax, (v) => cy + v), dist = new Float32Array(n * n); for (let o = 0; o < n * n; o++) dist[o] = cls[o] === 0 ? 1e9 : 0;
     // khoảng cách từ đất tới mép nước (m) để dựng đồi cao dần vào trong
     const dx = (i) => xs[i] - xs[i - 1], dy = (j) => ys[j] - ys[j - 1];
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const o = j * n + i; if (!dist[o]) continue; let d = dist[o]; if (i) d = Math.min(d, dist[o - 1] + dx(i)); if (j) d = Math.min(d, dist[o - n] + dy(j)); if (i && j) d = Math.min(d, dist[o - n - 1] + Math.hypot(dx(i), dy(j))); dist[o] = d; }
@@ -247,15 +256,14 @@ export class View3D {
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setIndex(new THREE.BufferAttribute(new Uint32Array(ind), 1)); geo.computeVertexNormals();
     this.terrain = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true })); this.terrain.frustumCulled = false; this.scene.add(this.terrain);
     // cây, nhà, kho trên bờ (vùng lưới mịn), gắn vào địa hình để lên xuống theo triều
-    const Df = axis[Math.floor(D / d0)] || D;
-    try { this.scen = buildScenery(THREE, { xs, ys, n, cls, dist, pos, cx, cy, D: Df, segs: (W.segs || []).filter((q) => !q.ship), glow: this.glow }, this.qn); if (this.scen) this.terrain.add(this.scen); } catch (err) { console.warn('cảnh trên bờ', err); this.scen = null; }
+    try { this.scen = buildScenery(THREE, { xs, ys, n, cls, dist, pos, cx, cy, D: raw.Df, segs: (W.segs || []).filter((q) => !q.ship), glow: this.glow }, this.qn); if (this.scen) this.terrain.add(this.scen); } catch (err) { console.warn('cảnh trên bờ', err); this.scen = null; }
   }
   // tàu đậu ở cảng: pmap = ref → thông số tàu trong kho
-  setMoored(list, pmap) { this.moored.set(list || [], pmap || {}); }
+  setMoored(list, pmap) { this.ver.objs++; this.mooredP = pmap || {}; this.moored.set(list || [], pmap || {}); }
   // tàu khác chạy trên luồng: [{ id, tpl, x, y, psi, u, fishing }] (đang chạy bài hoặc dựng lại từ bản ghi khi xem lại)
   setTraffic(list) { this.trList = list || []; }
   buildObjects(W) {
-    this.W = W; const g = this.objG; g.clear(); this.marks = [];
+    this.W = W; this.ver.objs++; const g = this.objG; g.clear(); this.marks = [];
     const quayM = new THREE.MeshLambertMaterial({ color: 0x8d9499 }), bolM = new THREE.MeshLambertMaterial({ color: 0x20262b }), fenM = new THREE.MeshLambertMaterial({ color: 0x15191c });
     for (const s of W.segs) {
       if (s.ship) continue; // cạnh va chạm của tàu đậu không phải cầu bến
