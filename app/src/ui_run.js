@@ -337,10 +337,12 @@ export function uiTick() {
   const night = sunEl(s.day0 + s.t, A.env.light) < 4; $('#band').classList.toggle('night', night);
   drawTape(hd, s.helm.mode !== 'rudder' ? s.helm.target : null, night); drawMini(d, night); drawPanel();
 }
+// độ cao anten radar trên mặt nước (m): mạn khô + khoảng cột theo chiều dài tàu
+const radarH = () => { const p = A.p; return Math.max(8, Math.min(35, (p.D || 0) - ((p.tf || 0) + (p.ta || 0)) / 2 + 0.13 * p.loa)); };
 // vẽ radar mỗi khung hình
 export function consoleFrame(dtReal) {
   if (!radar || !A.sim) return; const s = A.sim;
-  radar.step(dtReal, A.W, s.S, s.e ? s.e.waveH : 0, s.e ? s.e.rain : 0, s.traffic ? s.traffic.list : null);
+  radar.step(dtReal, A.W, s.S, s.e ? s.e.waveH : 0, s.e ? s.e.rain : 0, s.traffic ? s.traffic.list : null, { hA: radarH(), tide: s.e ? s.e.tide : 0 });
   const tv = s.tgt && s.traffic ? s.traffic.list.find((q) => q.id === s.tgt) : null;
   radar.tgt = tv ? { x: tv.x, y: tv.y, vx: tv.u * Math.sin(tv.psi) + s.S.cE, vy: tv.u * Math.cos(tv.psi) + s.S.cN } : null;
   radar.mark = s.mark ? Object.assign(radar.mark || {}, s.mark) : null;

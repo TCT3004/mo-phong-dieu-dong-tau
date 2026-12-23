@@ -1,5 +1,7 @@
-// Radar mô phỏng: quét tia từ lưới hải đồ (bờ, bãi cạn), cầu bến, đèn/phao; có vòng cự ly, EBL/VRM.
+// Radar mô phỏng: mỗi tia đi từ anten ra xa, chạm mặt nào thì mặt đó dội lại, phần khuất phía sau không hiện
+// (bờ, núi theo độ cao, bãi lộ, cầu bến, tàu khác, tàu đậu, đèn / phao); có vòng cự ly, EBL/VRM.
 import { NM, fmtDist, pad3, brgDeg } from './nav.js';
+import { outline, b2w, freeboard } from './moored.js';
 
 export const RANGES = [0.25, 0.5, 0.75, 1.5, 3, 6, 12, 24];
 const RINGS = { 0.25: 0.05, 0.5: 0.1, 0.75: 0.25, 1.5: 0.25, 3: 0.5, 6: 1, 12: 2, 24: 4 };
@@ -9,54 +11,88 @@ const hash = (x, y) => { let h = (x * 374761393 + y * 668265263) | 0; h = (h ^ (
 // mật độ nhiễu mưa theo "ô mưa" (vùng mưa dày / thưa cỡ 2 km), nội suy mượt giữa các nút lưới
 function cellK(x, y) { const S = 1800, gx = x / S, gy = y / S, ix = Math.floor(gx), iy = Math.floor(gy), fx = gx - ix, fy = gy - iy, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
   const a = hash(ix, iy), b = hash(ix + 1, iy), c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1); return 0.3 + 1.4 * ((a + (b - a) * sx) * (1 - sy) + (c + (d - c) * sx) * sy); }
+// ---------- mục tiêu có hình: tia chạm mặt nào thì chỉ mặt đó dội lại ----------
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)); // góc lệch luôn về −π…π (trừ thẳng thì mục tiêu ở 180°–360° bị kéo thành cung)
+// P: đường bao [x, y, x, y…] so với radar; top: chỗ cao nhất dội sóng, deck: mặt che khuất phía sau (m trên mặt nước); min: nửa bề rộng nhỏ nhất trên màn (điểm ảnh)
+export function target(dx, dy, P, top, deck, min, v) {
+  const d = Math.hypot(dx, dy), bt = Math.atan2(dx, dy); let lo = 0, hi = 0; if (P) for (let i = 0; i < P.length; i += 2) { const q = wrap(Math.atan2(P[i], P[i + 1]) - bt); if (q < lo) lo = q; if (q > hi) hi = q; }
+  return { d, bt, lo, hi, P, top, deck, min, v };
+}
+// tia (sx, sy) từ gốc: chạm đường bao lần đầu ở t1, ra ở t2; cos: tia đập vuông góc vào mặt thì 1, sượt thì 0
+function cast(P, sx, sy) {
+  let t1 = Infinity, t2 = -Infinity, cos = 0, n = 0; const m = P.length;
+  for (let i = 0; i < m; i += 2) {
+    const k = (i + 2) % m, ex = P[k] - P[i], ey = P[k + 1] - P[i + 1], den = sx * ey - sy * ex; if (Math.abs(den) < 1e-9) continue;
+    const t = (P[i] * ey - P[i + 1] * ex) / den, u = (P[i] * sy - P[i + 1] * sx) / den; if (t <= 0 || u < 0 || u > 1) continue; n++;
+    if (t < t1) { t1 = t; cos = Math.abs(den) / Math.hypot(ex, ey); } if (t > t2) t2 = t;
+  }
+  return n > 1 ? { t1, t2, cos } : null; // chỉ cắt một lần: radar nằm trong đường bao
+}
+const BEAM = 0.0105, PULSE = 10; // nửa búp sóng ngang (rad), độ dài xung (m) = độ dày vệt
 export class Radar {
   constructor(cv) {
     this.cv = cv; this.g = cv.getContext('2d');
     this.buf = new Uint8Array(NB * NR); this.age = new Float32Array(NB);
-    this.sweep = 0; this.acc = 0; this.ri = 3; this.mode = 'H'; this.mark = null; this.lut = null; this.img = null; this.size = 0;
+    this.sweep = 0; this.acc = 0; this.ri = 3; this.mode = 'H'; this.mark = null; this.lut = null; this.img = null; this.size = 0; this.fast = NB;
   }
   get range() { return RANGES[this.ri]; }
-  setRange(i) { this.ri = Math.max(0, Math.min(RANGES.length - 1, i)); this.buf.fill(0); }
+  setRange(i) { this.ri = Math.max(0, Math.min(RANGES.length - 1, i)); this.buf.fill(0); this.fast = NB; } // fast: đổi thang thì quét nhanh một vòng (≈ 0,3 giây) để có hình ngay
+  // danh sách mục tiêu quanh tàu mình: tàu khác, tàu đậu (đường bao thân), phao, đèn, tiêu (điểm)
+  targets(W, S, ships, rM) {
+    const O = W.objs || {}, out = [], near = (o) => Math.hypot(o.x - S.x, o.y - S.y) <= rM + (o.L || 0) / 2;
+    for (const o of ships || []) if (near(o)) { const L = o.L, B = o.B || L * 0.17, sn = Math.sin(o.psi || 0), cs = Math.cos(o.psi || 0), P = []; for (const [bx, by] of [[L / 2, 0], [L * 0.36, B / 2], [-L / 2, B / 2], [-L / 2, -B / 2], [L * 0.36, -B / 2]]) P.push(o.x - S.x + bx * sn + by * cs, o.y - S.y + bx * cs - by * sn); out.push(target(o.x - S.x, o.y - S.y, P, 3 + 0.16 * L, 1 + 0.04 * L, 2.4, 255)); }
+    for (const o of O.ships || []) if (near(o)) { const P = []; for (const [bx, by] of outline(o, 10)) { const q = b2w(o, bx, by); P.push(q[0] - S.x, q[1] - S.y); } const f = freeboard(o) || 1.5; out.push(target(o.x - S.x, o.y - S.y, P, f + 0.12 * o.L, f, 2.4, 255)); }
+    for (const o of O.lights || []) if (near(o)) { const k = o.kind || '', L = k === 'light'; out.push(target(o.x - S.x, o.y - S.y, null, L ? 15 : /^beacon/.test(k) ? 6 : 4, -1e3, L ? 1.8 : 1.3, 240)); }
+    return out;
+  }
   // quét thêm các tia trong khoảng dt (giây thực); anten 24 v/ph
-  // rain 0..1: nhiễu mưa (hạt lấm tấm, dày ở gần) và tín hiệu bờ yếu đi ở xa
-  step(dt, W, S, waveH, rain, ships) {
-    this.acc += dt * 0.4 * NB; let n = Math.floor(this.acc); this.acc -= n; if (n > NB / 4) n = NB / 4;
-    const rM = this.range * NM, dr = rM / NR, segs = W.segs || [], pts = (W.objs && W.objs.lights) || [];
-    const clutter = Math.min(0.5, (waveH || 0) * 0.18), rc = Math.min(1, rain || 0);
+  // rain 0..1: nhiễu mưa (hạt lấm tấm, dày ở gần) và tín hiệu bờ yếu đi ở xa; opt: { hA: độ cao anten trên mặt nước (m), tide: mực nước (m) }
+  step(dt, W, S, waveH, rain, ships, opt = {}) {
+    this.acc += dt * 0.4 * NB; let n = Math.floor(this.acc); this.acc -= n; if (n > NB / 4) n = NB / 4; if (this.fast > 0) { const k = Math.min(this.fast, 60); n += k; this.fast -= n; }
+    if (!n) return; const rM = this.range * NM, dr = rM / NR, mpp = rM / (this.lut ? this.lut.R : 150), hA = opt.hA || 15, tide = opt.tide || 0;
+    const segs = (W.segs || []).filter((s) => !s.ship), T = this.targets(W, S, ships, rM), sea = Math.min(0.5, (waveH || 0) * 0.18) * Math.min(1, dr / 9), rc = Math.min(1, rain || 0), cell = Math.max(12, dr);
+    // trước mép cầu bến là nước dù hải đồ tô đất (như địa hình 3D)
+    const wet = (x, y) => { for (const g of segs) { const sd = (x - g.ax) * g.nx + (y - g.ay) * g.ny; if (sd <= 0 || sd >= 70) continue; const t = (x - g.ax) * g.tx + (y - g.ay) * g.ty; if (t > -15 && t < g.len + 15) return true; } return false; };
+    const hits = []; let hn = 0; const now = performance.now();
     for (let k = 0; k < n; k++) {
-      const b = this.sweep, a = b / NB * 2 * Math.PI, sx = Math.sin(a), sy = Math.cos(a), row = b * NR;
-      let run = 0;
-      for (let j = 0; j < NR; j++) {
-        const d = (j + 0.5) * dr, x = S.x + sx * d, y = S.y + sy * d, c = W.classAt(x, y);
-        let v = 0;
-        if (c === 0) { run += dr; v = run < Math.max(240, 2.5 * dr) ? 255 : (hash(Math.floor(x / 45), Math.floor(y / 45)) < Math.max(0.015, 0.1 - run / 8000) ? 160 : 0); }
-        else { run = 0; if (c === 1 && hash(Math.floor(x / 30), Math.floor(y / 30)) < 0.35) v = 110; }
-        if (clutter && d < 700 && Math.random() < clutter * Math.exp(-d / 220)) v = Math.max(v, 120);
-        if (rc) { if (v) v *= 1 - 0.5 * rc * Math.min(1, d / 15000); if (Math.random() < rc * 0.45 * dr / 1000 * Math.exp(-d / 8000) * cellK(x, y)) v = Math.max(v, 45 + 60 * Math.random()); }
-        if (Math.random() < 0.0007) v = Math.max(v, 60);
-        this.buf[row + j] = v;
+      const b = this.sweep, a = b / NB * 2 * Math.PI, sx = Math.sin(a), sy = Math.cos(a), row = b * NR, buf = this.buf; hits.length = 0;
+      // mục tiêu trên tia: ngoài mép thân thì còn nhòe thêm nửa búp sóng; vệt nhỏ hơn cỡ tối thiểu trên màn thì nở ra cho đủ
+      for (const o of T) {
+        const e0 = wrap(a - o.bt), m = Math.max(BEAM, o.min * mpp / o.d - (o.hi - o.lo) / 2), over = e0 < o.lo ? o.lo - e0 : e0 > o.hi ? e0 - o.hi : 0; if (over >= m) continue;
+        let h = null; if (o.P) { const g = (o.hi - o.lo) * 0.01, q = o.bt + Math.max(o.lo + g, Math.min(o.hi - g, e0)); h = cast(o.P, Math.sin(q), Math.cos(q)); if (!h) continue; } else h = { t1: o.d, t2: o.d, cos: 1 };
+        if (h.t1 < rM) hits.push({ t1: h.t1, t2: over > 0 ? h.t1 : h.t2, top: o.top, deck: over > 0 ? -1e3 : o.deck, th: Math.max(PULSE, (o.min + 0.8) * mpp) * Math.sqrt(1 - (over / m) ** 2), v: o.v * (0.8 + 0.2 * h.cos) });
       }
-      for (let j = NR - 1; j > 0; j--) if (this.buf[row + j - 1] > this.buf[row + j]) this.buf[row + j] = Math.max(this.buf[row + j], this.buf[row + j - 1] * 0.85);
-      // cầu bến: giao tia với đoạn thẳng
+      // mép cầu bến
       for (const s of segs) {
         const ex = s.bx - s.ax, ey = s.by - s.ay, den = sx * ey - sy * ex; if (Math.abs(den) < 1e-9) continue;
         const qx = s.ax - S.x, qy = s.ay - S.y, t = (qx * ey - qy * ex) / den, u = (qx * sy - qy * sx) / den;
-        if (t > 0 && t < rM && u >= 0 && u <= 1) { const j = Math.floor(t / dr); for (let q = j; q < Math.min(NR, j + 2); q++) this.buf[row + q] = 255; }
+        if (t > 0 && t < rM && u >= 0 && u <= 1) hits.push({ t1: t, t2: t, top: (s.top || 4) - tide, deck: (s.top || 4) - tide, th: Math.max(8, 1.6 * mpp), v: 255 });
       }
-      // tàu khác: tiếng dội rộng theo búp sóng + kích thước tàu, dài theo chiều tàu nhìn từ radar
-      if (ships) for (const o of ships) {
-        const dx = o.x - S.x, dy = o.y - S.y, d = Math.hypot(dx, dy); if (d > rM || d < 10) continue;
-        let da = Math.abs(Math.atan2(dx, dy) - a); if (da > Math.PI) da = 2 * Math.PI - da;
-        if (da < (0.6 * Math.PI / 180) + Math.atan(o.L * 0.5 / d)) { const j = Math.floor(d / dr), n = Math.max(1, Math.ceil(Math.min(o.L, 40) * 0.5 / dr)); for (let q = j; q < Math.min(NR, j + n); q++) this.buf[row + q] = 250; }
+      hits.sort((p, q) => p.t1 - q.t1); hn = 0;
+      // đi dọc tia: E = góc cao nhất đã bị che (tang), vật nào thấp hơn đường này thì khuất
+      let E = -Infinity, run = 0, inside = 0; const vis = [];
+      for (let j = 0; j < NR; j++) {
+        const d = (j + 0.5) * dr;
+        while (hn < hits.length && hits[hn].t1 < d + dr / 2) { const h = hits[hn++]; if ((h.top - hA) / Math.max(1, h.t1) >= E) vis.push(h); E = Math.max(E, (h.deck - hA) / Math.max(1, h.t1), (h.deck - hA) / Math.max(1, h.t2)); inside = Math.max(inside, h.t2); }
+        let v = 0;
+        if (d >= inside) {
+          const x = S.x + sx * d, y = S.y + sy * d, q = W.radarAt ? W.radarAt(x, y) : { c: W.classAt(x, y), z: null }, dry = q.c < 2 && !(segs.length && wet(x, y));
+          const z = q.z !== null ? q.z - tide : q.c === 0 ? 2.5 + Math.min(320, run * 0.2) : 1.5 - tide;
+          if (dry && q.c === 0) {
+            // đất: cây, nhà cao thấp trên mặt đất; sườn quay về radar thì dội mạnh, sau đỉnh thì khuất
+            run += dr; const r1 = hash(Math.floor(x / cell), Math.floor(y / cell)), hh = 1 + 9 * r1 * r1, ex = z + hh - hA - (E === -Infinity ? -1e9 : E * d);
+            if (ex > 0) v = run <= Math.max(16, 2.4 * mpp) ? 255 : ex > 0.6 ? 115 + Math.min(140, ex * 14) : r1 < 0.12 ? 80 : 0;
+            E = Math.max(E, (z + hh * 0.5 - hA) / d);
+          } else if (dry && z > 0) { run = 0; const c2 = Math.max(6, dr); if ((z - hA) / d >= E && hash(Math.floor(x / c2), Math.floor(y / c2)) < 0.35) v = 110; E = Math.max(E, (z - hA) / d); } // bãi đang lộ trên mặt nước
+          else { run = 0; if (sea && d < 700 && -hA / d >= E && Math.random() < sea * Math.exp(-d / 220)) v = 120; }
+        }
+        if (rc) { if (v) v *= 1 - 0.5 * rc * Math.min(1, d / 15000); if (Math.random() < rc * 0.45 * dr / 1000 * Math.exp(-d / 8000) * cellK(S.x + sx * d, S.y + sy * d)) v = Math.max(v, 45 + 60 * Math.random()); }
+        if (Math.random() < 0.0007) v = Math.max(v, 60);
+        buf[row + j] = v;
       }
-      // đèn, phao: mục tiêu điểm (búp sóng ~1,2°)
-      for (const o of pts) {
-        const dx = o.x - S.x, dy = o.y - S.y, d = Math.hypot(dx, dy); if (d > rM || d < 5) continue;
-        let da = Math.abs(Math.atan2(dx, dy) - a); if (da > Math.PI) da = 2 * Math.PI - da;
-        if (da * 180 / Math.PI < 0.6 + 8 / Math.max(d, 1)) { const j = Math.floor(d / dr); const w = o.kind === 'light' ? 2 : 1; for (let q = j; q < Math.min(NR, j + w); q++) this.buf[row + q] = 240; }
-      }
-      this.age[b] = performance.now();
-      this.sweep = (b + 1) % NB;
+      for (let j = NR - 1; j > 0; j--) if (buf[row + j - 1] > buf[row + j]) buf[row + j] = Math.max(buf[row + j], buf[row + j - 1] * 0.85);
+      for (const h of vis) { const j0 = Math.floor(h.t1 / dr), j1 = Math.min(NR, j0 + Math.max(1, Math.round(h.th / dr))); for (let j = j0; j < j1; j++) buf[row + j] = Math.max(buf[row + j], h.v); }
+      this.age[b] = now; this.sweep = (b + 1) % NB;
     }
   }
   buildLut(N) {

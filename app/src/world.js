@@ -31,6 +31,12 @@ export class World {
   chartName(x, y) { const r = this.chartAt(x, y); return r ? r.name : this.hasCharts() ? 'Ngoài vùng hải đồ' : 'Biển trống'; }
   // lớp đáy: 0 đất, 1 bãi cạn hở, 2 nông, 3 nông vừa, 4 sâu
   classAt(x, y) { return sampleWorld(x, y).cls; }
+  // cho radar: { c: lớp đáy, z: độ cao so với số 0 hải đồ (m), null = đất chưa đọc độ cao } — lớp theo độ cao thật như địa hình 3D
+  radarAt(x, y) {
+    const q = sampleWorld(x, y); if (!q.rec) return { c: 4, z: -this.noChartDepth };
+    if (q.z !== null) { const hc = q.rec.dm && q.rec.dm.hc ? q.rec.dm.hc : 3; return { c: q.z > hc - 0.05 ? 0 : q.z >= 0 ? 1 : Math.max(2, q.cls), z: q.z }; }
+    return { c: q.cls, z: q.cls === 0 ? null : -(q.rec.classDepth || DEF_CLASS_DEPTH)[q.cls] };
+  }
   // độ sâu hải đồ (m, dương là dưới số 0 hải đồ; âm là đất/bãi cạn)
   depthAt(x, y) {
     for (const s of this.segs) {
