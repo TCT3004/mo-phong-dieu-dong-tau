@@ -95,8 +95,8 @@ class Catalog {
   async getDGrid(id) { return tx('dmodel', 'readonly', (s) => s.get(id + '|g')); }
   async getDModel(id) { const [a, b] = await Promise.all([this.getDLite(id), this.getDGrid(id)]); return a && b ? Object.assign({}, a, b) : null; }
   // phần nhẹ (số đo, độ cao, thông số) và phần lưới (z, lớp ô, màu nước, điểm mép, đường đẳng sâu dò từ ảnh) lưu riêng
-  async putDLite(id, m) { const { z, cl, tn, edges, iso, ...lite } = m; await tx('dmodel', 'readwrite', (s) => s.put(lite, id)); }
-  async putDModel(id, m) { const { z, cl, tn, edges, iso, ...lite } = m; await tx('dmodel', 'readwrite', (s) => { s.put(lite, id); s.put({ z, cl, tn, edges, iso, gw: m.gw, gh: m.gh, cell: m.cell, hc: m.hc }, id + '|g'); }); }
+  async putDLite(id, m) { const { z, cl, tn, edges, iso, sh, shw, shh, roads, walls, ...lite } = m; await tx('dmodel', 'readwrite', (s) => s.put(lite, id)); }
+  async putDModel(id, m) { const { z, cl, tn, edges, iso, sh, shw, shh, roads, walls, ...lite } = m; await tx('dmodel', 'readwrite', (s) => { s.put(lite, id); s.put({ z, cl, tn, edges, iso, sh, shw, shh, roads, walls, gw: m.gw, gh: m.gh, cell: m.cell, hc: m.hc }, id + '|g'); }); }
   // ô mức 0 của tờ (còn nén) để worker ghép lại ảnh chỉ số màu gốc: [{ x, y, z, d }]
   async level0Tiles(r) {
     const d0 = await db(), rg = IDBKeyRange.bound(r.id + '/0/', r.id + '/0/\uffff');

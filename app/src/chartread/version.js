@@ -8,8 +8,10 @@
 //    bỏ đoạn kinh tuyến / đường kẻ mảnh đọc nhầm thành «1»; ký hiệu đá; hòn vách đứng — tờ cũ đọc lại cả tờ, giữ chỗ người dùng sửa / thêm / xóa
 // 7: bỏ đất / bãi giả — màu hồng tím của hoa la bàn, đường cáp, phân luồng; điểm ảnh ngả vàng ở viền chữ số; vết ố giấy —
 //    tờ có alg 6 dựng lại từ ảnh, giữ nguyên số đo sâu / độ cao đã đọc và đã sửa
-export const ALG = 7;
-export const WATER_ONLY_FROM = 7; // tờ có alg từ số này tới ALG − 1: chỉ dựng lại mặt nước (không cần ảnh)
-export const TINT_FROM = 7;       // tờ có alg từ số này tới WATER_ONLY_FROM − 1: lấy thêm từ ảnh (màu nước, đường đẳng sâu) rồi dựng lại mặt nước
+// 8: độ cao đảo / hòn hợp lý (đếm bậc bình độ đúng ở hòn hẹp, đỉnh không quá số ghi, số trong ngoặc gắn đúng hòn), đường bộ, kè, bờ đá cho cảnh 3D —
+//    tờ có alg 6–7 dựng lại từ ảnh bằng số đã có
+export const ALG = 8;
+export const WATER_ONLY_FROM = 8; // tờ có alg từ số này tới ALG − 1: chỉ dựng lại mặt nước (không cần ảnh)
+export const TINT_FROM = 8;       // tờ có alg từ số này tới WATER_ONLY_FROM − 1: lấy thêm từ ảnh (màu nước, đường đẳng sâu) rồi dựng lại mặt nước
 export const LAND_FROM = 6;       // tờ có alg từ số này tới TINT_FROM − 1: dựng lại cả tờ từ ảnh bằng số đã có (không đọc lại số)
 // tờ có alg nhỏ hơn LAND_FROM: đọc lại cả tờ từ ảnh (giữ số đo sâu / độ cao người dùng sửa, thêm, xóa) rồi dựng lại cả tờ

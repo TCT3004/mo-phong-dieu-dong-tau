@@ -25,9 +25,9 @@ test('gói tàu: bỏ ảnh bản vẽ, giữ mô hình', () => {
 });
 
 test('địa hình: đóng / mở đúng độ cao (sai ≤ 5 cm), lớp đáy, chỗ đọc từ hải đồ và chỗ không', () => {
-  const n = 9, N = n * n, raw = { n, cx: 100, cy: -200, Df: 700, ax: new Float32Array(n).map((_, i) => (i - 4) * 12.5), cls: new Uint8Array(N), dep: new Float32Array(N), zz: new Float32Array(N).fill(NaN) };
+  const n = 9, N = n * n, raw = { n, cx: 100, cy: -200, Df: 700, ax: new Float32Array(n).map((_, i) => (i - 4) * 12.5), cls: new Uint8Array(N), dep: new Float32Array(N), zz: new Float32Array(N).fill(NaN), rk: new Uint8Array(N).map((_, i) => (i % 5 === 0 ? 1 : 0)), lines: { roads: [[[101.23, -205.5], [140, -180]]], walls: [] } };
   for (let i = 0; i < N; i++) { const k = i % 3; raw.cls[i] = k; if (k === 0) { raw.dep[i] = -5; if (i % 2) raw.zz[i] = 163.27 - i; } else raw.dep[i] = 12.34 + i / 7; }
-  const b = packTerr(raw, 6), o = openTerr(b.buffer), r = o.raw; assert.equal(o.o, 6); assert.equal(r.n, n); assert.equal(r.cx, 100); assert.equal(r.cy, -200); assert.equal(r.Df, 700); assert.deepEqual([...r.ax], [...raw.ax]);
+  const b = packTerr(raw, 6), o = openTerr(b.buffer), r = o.raw; assert.equal(o.o, 6); assert.equal(r.n, n); assert.equal(r.cx, 100); assert.equal(r.cy, -200); assert.equal(r.Df, 700); assert.deepEqual([...r.ax], [...raw.ax]); assert.deepEqual([...r.rk], [...raw.rk]); near(r.lines.roads[0][0][0], 101.23, 0.051); near(r.lines.roads[0][0][1], -205.5, 0.051); assert.equal(r.lines.walls.length, 0);
   for (let i = 0; i < N; i++) { assert.equal(r.cls[i], raw.cls[i]); if (Number.isNaN(raw.zz[i])) { assert.ok(Number.isNaN(r.zz[i])); near(r.dep[i], raw.dep[i], 0.0501); } else near(r.zz[i], raw.zz[i], 0.0501); }
   const lech = new Uint8Array(b.length + 3); lech.set(b, 3); assert.deepEqual([...openTerr(lech.subarray(3)).raw.cls], [...raw.cls], 'vùng nhớ lệch 4 byte vẫn mở được');
   assert.deepEqual(openTerr(packTerr(null, 8)), { o: 8, raw: null });

@@ -30,6 +30,12 @@ export const toLL = (x, y) => CS.frame.toLL(x, y);
 export const toWorld = (lat, lon) => CS.frame.toWorld(lat, lon);
 // tra lớp đáy tại điểm mét thế giới → { cls, rec }
 export function sampleWorld(x, y) { const m = CS.frame.worldToMerc(x, y); return CS.provider.sample(m[0], m[1]); }
+// đường bộ, kè quanh (x, y) ± half m, tọa độ mét thế giới: { roads, walls: [[x, y], …][] }
+export function coastLines(x, y, half) {
+  const f = CS.frame, a = f.worldToMerc(x - half, y - half), b = f.worldToMerc(x + half, y + half), o = { roads: [], walls: [] };
+  for (const L of CS.provider.lines([a[0], a[1], b[0], b[1]])) o[L.k === 'r' ? 'roads' : 'walls'].push(L.p.map((q) => f.mercToWorld(q[0], q[1])));
+  return o;
+}
 // nạp lưới độ sâu của các tờ trong vùng ±half m quanh (x, y)
 export function ensureAround(x, y, half) {
   const f = CS.frame, a = f.worldToMerc(x - half, y - half), b = f.worldToMerc(x + half, y + half);

@@ -8,6 +8,7 @@ import { applyRocks } from './rocks.js';
 import { edgeSamples, cellClasses, cellTints, composeGrid } from './surface.js';
 import { ALG } from './version.js';
 import { isoLines } from './isobath.js';
+import { readCoast } from './coast.js';
 
 export { ALG };                // phiên bản thuật toán (xem version.js)
 export const CELL = 4;       // điểm ảnh tờ cho một ô lưới z
@@ -54,10 +55,12 @@ export async function buildDepthModel(idx, W, H, pal, opts = {}) {
   const tn = cellTints(M.tint2, cl, W2, H2, gw, gh, CELL), mpp = opts.mpp || 2;
   prog(0.85, 'Đọc đường đẳng sâu');
   const iso = isoLines(idx, W, H, P, k, cl, gw, gh, CELL, log), info = {};
-  prog(0.93, 'Dựng mặt đáy');
+  prog(0.9, 'Đọc đường bộ, kè, bờ đá');
+  const coast = readCoast(idx, W, H, P, k, cl, gw, gh, CELL, log);
+  prog(0.95, 'Dựng mặt đáy');
   const z = applyRocks(composeGrid({ cl, tn, gw, gh, cell: CELL, W2, H2, Eland: T.E, edges, snd: snd.filter((s) => !s.rock), mpp, iso, k, info }), snd, gw, gh, CELL, mpp);
   prog(1, 'Xong');
-  return { alg: ALG, made: Date.now(), W, H, cell: CELL, gw, gh, hc, mpp, k, nTint: M.nTint, interval: T.interval, levels: T.levels, fit: T.fit, nSpots: T.nSpots, isoAll: info.isoAll || 0, isoOk: info.isoOk || 0, snd, hts, z, cl, tn, edges, iso };
+  return { alg: ALG, made: Date.now(), W, H, cell: CELL, gw, gh, hc, mpp, k, nTint: M.nTint, interval: T.interval, levels: T.levels, fit: T.fit, nSpots: T.nSpots, isoAll: info.isoAll || 0, isoOk: info.isoOk || 0, snd, hts, z, cl, tn, edges, iso, ...coast };
 }
 
 // dựng lại phần nước / bãi sau khi sửa số đo sâu (không cần ảnh hải đồ): giữ ô đất, tam giác lại

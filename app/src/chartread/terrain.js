@@ -48,14 +48,69 @@ export function halfMasks(idx, W, H, P, k) {
   // điểm chưa rõ lấy lớp của điểm đã rõ gần nhất (nét bờ đen chia đôi cho hai bên)
   const known = new Uint8Array(n2); for (let i = 0; i < n2; i++) known[i] = cls2[i] ? 1 : 0;
   const { I } = edt(known, W2, H2, true); for (let i = 0; i < n2; i++) if (!cls2[i] && I[i] >= 0) cls2[i] = cls2[I[i]];
-  return { W2, H2, cls2, or2, thick2, thin2, white2, tint2, nTint, nSpeck };
+  return { W2, H2, cls2, or2, thick2, thin2, white2, tint2, nTint, nSpeck, dots: (x0, y0, x1, y1) => summitDots(idx, W, H, P, k, x0, y0, x1, y1) };
+}
+
+// chấm đỉnh núi trong khung (điểm ảnh tờ): đốm mực tròn đặc 4–9 điểm ảnh, đứng riêng → [[x, y]]
+function summitDots(idx, W, H, P, k, x0, y0, x1, y1) {
+  x0 = Math.max(0, x0 | 0); y0 = Math.max(0, y0 | 0); x1 = Math.min(W, Math.ceil(x1)); y1 = Math.min(H, Math.ceil(y1)); const w = x1 - x0, h = y1 - y0; if (w < 8 || h < 8) return [];
+  const m = new Uint8Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) m[y * w + x] = P.soft[idx[(y + y0) * W + x + x0]];
+  const { n, st } = label(m, w, h, true), out = []; for (let c = 1; c < n; c++) { const bw = st[c * 5 + 2] - st[c * 5] + 1, bh = st[c * 5 + 3] - st[c * 5 + 1] + 1, a = st[c * 5 + 4]; if (Math.min(bw, bh) < 3.2 * k || Math.max(bw, bh) > 9.5 * k || Math.abs(bw - bh) > 2 * k || a < 0.62 * bw * bh) continue; out.push([x0 + (st[c * 5] + st[c * 5 + 2]) / 2, y0 + (st[c * 5 + 1] + st[c * 5 + 3]) / 2]); }
+  return out;
+}
+
+// ---------- độ cao hợp lý cho từng đảo ----------
+// các hòn quanh số trong ngoặc: [{ c, i (điểm đất gần nhất), d (nửa điểm ảnh, tính từ mép chữ), s (điểm xếp hạng, nhỏ là hơn) }]
+function bracketIsle(x, y, v, R, { W2, H2, comp, rad, numbered, hc, k, cst, dots }) {
+  const best = new Map(), hw = 20 * k, hh = 5 * k, X = Math.ceil(R + hw), Y = Math.ceil(R + hh);
+  for (let yy = Math.max(0, Math.round(y - Y)); yy <= Math.min(H2 - 1, Math.round(y + Y)); yy++) for (let xx = Math.max(0, Math.round(x - X)); xx <= Math.min(W2 - 1, Math.round(x + X)); xx++) {
+    const i = yy * W2 + xx, c = comp[i]; if (!c) continue; const d = Math.hypot(Math.max(0, Math.abs(xx - x) - hw), Math.max(0, Math.abs(yy - y) - hh)); if (d > R) continue; const q = best.get(c); if (!q || d < q.d) best.set(c, { c, i, d, s: d }); }
+  const out = []; for (const q of best.values()) { const r = Math.max(1, rad[q.c]), t = (v - hc) / r; if (t > 3 && v - hc > 30) continue; q.s += (r > 800 ? 25 * k : 0) + (numbered.has(q.c) ? 30 * k : 0) + (t > 1.5 ? 12 * k : 0) + (t < 0.08 ? 12 * k : 0) + 2 * k;
+    // hòn có chấm đỉnh mà chưa có số bên cạnh: nhiều khả năng là hòn của số này, đỉnh đặt đúng chấm
+    if (dots && r < 800 && !numbered.has(q.c)) for (const [px, py] of dots(cst[q.c * 5] * S, cst[q.c * 5 + 1] * S, cst[q.c * 5 + 2] * S + S, cst[q.c * 5 + 3] * S + S)) { const xi = Math.round(px / S), yi = Math.round(py / S); for (const j of [0, -1, 1, -W2, W2, -2, 2, -2 * W2, 2 * W2]) { const i = yi * W2 + xi + j; if (comp[i] === q.c) { q.top = i; break; } } if (q.top) { q.s -= 24 * k; break; } }
+    out.push(q); }
+  return out.sort((a, b) => a.s - b.s);
+}
+// giữ phần thấp, nén phần cao về dưới trần C
+const squash = (e, C, a) => (e <= a * C ? e : a * C + (1 - a) * C * (1 - Math.exp(-(e - a * C) / ((1 - a) * C))));
+// Đảo có số thì đỉnh không quá số đó; đảo không số thì theo vòng bình độ và bề ngang (tỷ lệ cao / bề ngang lấy từ các hòn có số cùng tờ).
+// Đảo không có đường bình độ: đỉnh đúng chấm độ cao (nhiều chấm nhiều đỉnh), số trong ngoặc = đỉnh ở chỗ xa bờ nhất, sườn tròn; hòn cao so với bề ngang thì chân dốc như vách đá vôi.
+function capIsles(E, { land, comp, nc, hasC, dco, rad, spots, lev, L, I, hc, m2, W2, H2, log }) {
+  const n2 = W2 * H2, top = new Float32Array(nc), num = new Float32Array(nc), arg = new Int32Array(nc).fill(-1), topLev = new Int32Array(nc);
+  for (let i = 0; i < n2; i++) { const c = comp[i]; if (!c) continue; if (E[i] > top[c]) top[c] = E[i]; if (arg[c] < 0 || dco[i] > dco[arg[c]]) arg[c] = i; const l = L[i]; if (l && lev[l] < 1 << 29 && lev[l] > topLev[c]) topLev[c] = lev[l]; }
+  for (const s of spots) { const c = comp[s.i]; if (!c || s.h.sus) continue; if (s.v - hc > Math.max(30, 3 * rad[c])) { if (!s.h.user) { s.h.sus = true; s.h.why = 'quá cao so với hòn'; continue; } } num[c] = Math.max(num[c], s.v); }
+  // tỷ lệ cao / bán kính của các hòn hẹp có số trên tờ (đá vôi thì lớn, đồi đất thì nhỏ)
+  const med = (a, p, d) => (a.length >= 4 ? a.sort((x, y) => x - y)[Math.floor((a.length - 1) * p)] : d), r1 = [], r0 = []; for (let c = 1; c < nc; c++) if (num[c] && rad[c] > 20 && rad[c] < 700) (hasC[c] ? r1 : r0).push((num[c] - hc) / rad[c]);
+  const kC = Math.max(0.45, Math.min(1, med(r1, 0.75, 0.6))), k0 = Math.max(0.22, Math.min(0.55, med(r0, 0.5, 0.4))); log('cao / bán kính: hòn có bình độ ' + kC.toFixed(2) + ' (' + r1.length + '), không bình độ ' + k0.toFixed(2) + ' (' + r0.length + ')');
+  const C = new Float32Array(nc).fill(Infinity), up = new Float32Array(nc).fill(1), Sm = new Float32Array(nc).fill(1.2);
+  for (let c = 1; c < nc; c++) { if (!hasC[c]) continue;
+    if (num[c] && rad[c] < 700) { C[c] = num[c]; if (top[c] > hc + 1 && top[c] < num[c]) up[c] = Math.min(2, (num[c] - hc) / (top[c] - hc)); Sm[c] = Math.max(1.2, 1.6 * (num[c] - hc) / rad[c]); }
+    else if (rad[c] < 700) C[c] = Math.max(hc + kC * rad[c], Math.min(topLev[c] * I * 1.08, hc + 1.05 * rad[c])); }
+  // đảo lớn: quanh mỗi vùng không cao quá 1,2 lần chấm độ cao lớn nhất trong 2,5 km
+  const G = 16, gw = Math.ceil(W2 / G) + 1, gh = Math.ceil(H2 / G) + 1, F = new Float32Array(gw * gh), R = 2500 / m2 / G, dots = spots.filter((s) => !s.kind && !s.h.sus && rad[comp[s.i]] >= 700);
+  for (const s of dots) { const gx = (s.i % W2) / G, gy = ((s.i / W2) | 0) / G; for (let y = Math.max(0, Math.ceil(gy - R)); y <= Math.min(gh - 1, gy + R); y++) for (let x = Math.max(0, Math.ceil(gx - R)); x <= Math.min(gw - 1, gx + R); x++) if (Math.hypot(x - gx, y - gy) <= R && F[y * gw + x] < s.v) F[y * gw + x] = s.v; }
+  const peaks = new Map(); for (const s of spots) { const c = comp[s.i]; if (!c || hasC[c] || s.h.sus) continue; const at = s.kind && !s.top ? arg[c] : s.i; if (at < 0) continue; if (!peaks.has(c)) peaks.set(c, []); peaks.get(c).push([at % W2, (at / W2) | 0, Math.max(hc + 1, s.v)]); }
+  const u0 = new Float32Array(n2); for (let i = 0; i < n2; i++) if (land[i] && !hasC[comp[i]]) u0[i] = dco[i] * m2; const ub = maskedBlur(u0, land, W2, H2, 6);
+  for (let i = 0; i < n2; i++) {
+    const c = comp[i]; if (!c) continue; const x = i % W2, y = (i / W2) | 0, d = dco[i] * m2;
+    if (hasC[c]) { let e = hc + (E[i] - hc) * up[c]; const lim = rad[c] < 700 ? C[c] : (F[Math.round(y / G) * gw + Math.round(x / G)] || Infinity) * 1.2; if (lim < Infinity) e = squash(e, Math.max(lim, hc + 2), 0.6); E[i] = Math.min(e, hc + Sm[c] * d); continue; }
+    const P = peaks.get(c), u = Math.min(d, ub[i]), r = Math.max(rad[c], 1);
+    if (!P) { const H = Math.min(I ? 0.85 * I : 80, hc + k0 * rad[c]); E[i] = hc + Math.max(0, H - hc) * Math.sin(Math.PI / 2 * Math.min(1, u / r)); continue; }
+    let e = hc; for (const [px, py, H] of P) { const dp = Math.hypot(x - px, y - py) * m2, f = u / Math.max(u + dp, 1e-3), ex = Math.max(0.5, Math.min(1, 1 - 0.5 * ((H - hc) / r - 0.6))); e = Math.max(e, hc + (H - hc) * Math.sin(Math.PI / 2 * Math.pow(f, ex))); }
+    E[i] = e;
+  }
+}
+// đỉnh đúng số ghi tại chấm độ cao: bù phần lệch bằng gò tròn rộng theo khoảng cách tới bờ
+function fixSpots(E, spots, comp, dco, hc, m2, W2, H2) {
+  for (const s of spots) { if ((s.kind && !s.top) || s.h.sus) continue; const c = comp[s.i], D = s.v - E[s.i]; if (!c || isNaN(D) || Math.abs(D) < 1) continue; const r = Math.max(2, Math.min(500 / m2, 0.8 * dco[s.i])), X = s.i % W2, Y = (s.i / W2) | 0, q = Math.ceil(r);
+    for (let y = Math.max(0, Y - q); y <= Math.min(H2 - 1, Y + q); y++) for (let x = Math.max(0, X - q); x <= Math.min(W2 - 1, X + q); x++) { const i = y * W2 + x, t = Math.hypot(x - X, y - Y) / r; if (t >= 1 || comp[i] !== c) continue; E[i] = Math.max(hc, E[i] + D * (1 - t * t) * (1 - t * t)); } }
 }
 
 // ---------- 2. độ cao đất ----------
 // hts: [{ x, y (điểm ảnh tờ), v, kind 0 chấm / 1 ngoặc }]; mpp: m / điểm ảnh tờ; hc: độ cao mép bờ (m trên số 0 hải đồ)
 // → { E (Float32, nửa độ phân giải, chỉ có nghĩa trên đất), land (Uint8), interval, levels, spots }
 // lý do nghi sai do bước dựng núi đặt (tính lại mỗi lần dựng)
-const MODEL_WHY = ['xa đất', 'thấp hơn bình độ', 'quá cao so với hòn', 'cao bất thường'];
+const MODEL_WHY = ['xa đất', 'thấp hơn bình độ', 'quá cao so với hòn', 'cao bất thường', 'không rõ của hòn nào'];
 export function landElevation(M, hts, mpp, hc, k, log0 = () => {}) {
   const t0 = Date.now(), log = (s) => log0(s + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
   const { W2, H2, cls2, or2, thick2, thin2, white2 } = M, n2 = W2 * H2, m2 = mpp * S;
@@ -101,7 +156,7 @@ export function landElevation(M, hts, mpp, hc, k, log0 = () => {}) {
     log('đầu mút đường bình độ ' + ends.length + ', nối ' + nbr + ', nối tới bờ / chữ ' + nst); }
   O = new Uint8Array(n2); for (let i = 0; i < n2; i++) O[i] = Sk[i] && land[i] && !thick2[i] ? 1 : 0; Sk = null;
   // vùng giữa các đường bình độ (bỏ dải sát bờ và mép khung: đường chạm bờ / chạm mép hay hở vài điểm ảnh)
-  const dco = edt(land.map((v) => (v ? 0 : 1)), W2, H2).D;
+  const ECO = edt(land.map((v) => (v ? 0 : 1)), W2, H2, true), dco = ECO.D;
   const R = new Uint8Array(n2);
   for (let y = 2; y < H2 - 2; y++) for (let x = 2; x < W2 - 2; x++) { const i = y * W2 + x; R[i] = land[i] && !O[i] && !thick2[i] && dco[i] > 3.5 ? 1 : 0; }
   const { lab: L, n: nR, st: Rst } = label(R, W2, H2, false);
@@ -116,12 +171,12 @@ export function landElevation(M, hts, mpp, hc, k, log0 = () => {}) {
   for (const [key, c] of pairs) { if (c < 3) continue; const a = Math.floor(key / 1048576), b = key % 1048576; if (!adj.has(a)) adj.set(a, []); if (!adj.has(b)) adj.set(b, []); adj.get(a).push(b); adj.get(b).push(a); }
   // bậc 0 = dải thấp nhất ven bờ (chạm bờ dài); vùng chạm bờ dài nhưng giữa nó và mép bờ đã có đường bình độ → bậc 1
   const cnt = new Int32Array(nR), cntO = new Int32Array(nR);
-  { const Oc = new Uint8Array(n2); for (let i = 0; i < n2; i++) Oc[i] = O[i] && dco[i] <= 3.5 ? 1 : 0;
-    const Onear = dilate(Oc, W2, H2, 9);
-    for (let i = 0; i < n2; i++) if (L[i] && dco[i] > 3.5 && dco[i] < 5) { cnt[L[i]]++; if (Onear[i]) cntO[L[i]]++; } }
+  { const crosses = (i) => { const j = ECO.I[i]; if (j < 0) return false; const x = i % W2, y = (i / W2) | 0, dx = (j % W2) - x, dy = ((j / W2) | 0) - y, n = Math.max(Math.abs(dx), Math.abs(dy)); let px = x, py = y;
+      for (let s = 1; s <= n; s++) { const qx = Math.round(x + dx * s / n), qy = Math.round(y + dy * s / n); if (O[qy * W2 + qx] || (qx !== px && qy !== py && O[qy * W2 + px] && O[py * W2 + qx])) return true; px = qx; py = qy; } return false; };
+    for (let i = 0; i < n2; i++) if (L[i] && dco[i] > 3.5 && dco[i] < 5) { cnt[L[i]]++; if (crosses(i)) cntO[L[i]]++; } }
   const lev = new Int32Array(nR).fill(1 << 30), dq = [];
-  for (let r = 1; r < nR; r++) if (cnt[r] >= 60 && cntO[r] < 0.3 * cnt[r]) { lev[r] = 0; dq.push(r); }
-  for (let r = 1; r < nR; r++) if (cnt[r] >= 60 && cntO[r] >= 0.3 * cnt[r]) { lev[r] = 1; dq.push(r); }
+  for (let r = 1; r < nR; r++) if (cnt[r] >= 24 && cntO[r] < 0.5 * cnt[r]) { lev[r] = 0; dq.push(r); }
+  for (let r = 1; r < nR; r++) if (cnt[r] >= 60 && cntO[r] >= 0.5 * cnt[r]) { lev[r] = 1; dq.push(r); }
   for (let h = 0; h < dq.length; h++) { const a = dq[h]; for (const b of adj.get(a) || []) if (lev[a] + 1 < lev[b]) { lev[b] = lev[a] + 1; dq.push(b); } }
   let maxk = 0; for (let r = 1; r < nR; r++) if (lev[r] < 1 << 29 && lev[r] > maxk) maxk = lev[r];
   // điểm độ cao: vị trí trên lưới nửa độ phân giải, vùng chứa nó
@@ -137,19 +192,26 @@ export function landElevation(M, hts, mpp, hc, k, log0 = () => {}) {
   // cao bất thường so với cả tờ (số năm, tỷ lệ trong khung tên đọc nhầm): > 3 lần mức 90 % và > 300 m
   { const vs = hts.filter((h) => !h.sus).map((h) => h.v).sort((a, b) => a - b), p90 = vs.length ? vs[Math.floor(vs.length * 0.9)] : 0;
     for (const h of hts) if (h.v > Math.max(300, 3 * p90)) flag(h, 'cao bất thường'); }
-  const spots = [];
-  for (const h of hts) {
-    const i = nearLand(h.x / S, h.y / S, (h.kind ? 400 : 60) / m2); if (i < 0) { flag(h, 'xa đất'); continue; }
-    spots.push({ i, v: h.v, kind: h.kind, h });
-  }
+  const { lab: comp, n: nc, st: cst } = label(land, W2, H2, true), rad = new Float32Array(nc); // đảo; rad: từ chỗ sâu nhất trong đảo tới mép nước (m)
+  for (let i = 0; i < n2; i++) if (comp[i] && dco[i] * m2 > rad[comp[i]]) rad[comp[i]] = dco[i] * m2;
+  const spots = [], numbered = new Set();
+  for (const h of hts) { if (h.kind) continue; const i = nearLand(h.x / S, h.y / S, 60 / m2); if (i < 0) { flag(h, 'xa đất'); continue; }
+    spots.push({ i, v: h.v, kind: 0, h }); if (!h.sus) numbered.add(comp[i]); }
+  // số trong ngoặc: của hòn gần nhất trong 14 mm trên giấy (ít nhất 400 m); ưu tiên hòn chưa có số, không phải đất liền, cỡ hợp với độ cao; hai hòn ngang nhau thì để người dùng chọn
+  { const br = []; for (const h of hts) if (h.kind) { const c = bracketIsle(h.x / S, h.y / S, h.v, Math.max(400 / m2, 69 * k), { W2, H2, comp, rad, numbered, hc, k, cst, dots: M.dots }); br.push([h, c]); }
+    br.sort((a, b) => (a[1][0] ? a[1][0].d : 1e9) - (b[1][0] ? b[1][0].d : 1e9)); const got = new Set();
+    for (const [h, C] of br) { for (const q of C) if (got.has(q.c)) q.s += 25 * k; C.sort((a, b) => a.s - b.s); const [a, b] = C; if (!a) { flag(h, 'xa đất'); continue; }
+      if (b && a.d > 6 * k && b.s < a.s + Math.max(5 * k, 0.2 * a.d)) { flag(h, 'không rõ của hòn nào'); if (!h.user) continue; }
+      spots.push({ i: a.top || a.i, v: h.v, kind: 1, top: a.top, h }); if (!h.sus) got.add(a.c); } }
   // khoảng cao đều: k·I ≤ v < (k+1)·I (cho lệch ½ khoảng), chọn khoảng khớp nhiều điểm nhất
-  let I = 0, fit = 0, cons = [];
+  let I = 0, fit = 0, best0 = 0, cons = [];
   for (const s of spots) { if (s.kind || s.h.sus) continue; const x = s.i % W2, y = (s.i / W2) | 0; let kk = -1;
     for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= W2 || yy >= H2) continue; const l = L[yy * W2 + xx]; if (l && lev[l] < 1 << 29 && lev[l] > kk) kk = lev[l]; }
     if (kk >= 0) cons.push([s.v, kk, s]); }
   if (maxk > 0 && cons.length) for (const c of [5, 10, 20, 25, 40, 50, 100]) {
-    const ok = cons.filter(([v, kk]) => kk * c - c * 0.5 <= v - hc && v - hc < (kk + 1) * c + c * 0.5).length;
-    if (ok > fit || (ok === fit && c > I)) { fit = ok; I = c; }
+    // chọn theo số điểm nằm đúng khoảng (lệch ≤ 3 m) — nới rộng theo c thì khoảng lớn luôn thắng; độ tin (fit) đếm nới ½ khoảng vì đếm bậc hay thiếu
+    const exact = cons.filter(([v, kk]) => kk * c <= v + 3 && v < (kk + 1) * c + 3).length;
+    if (exact >= best0 && exact > 0) { best0 = exact; I = c; fit = cons.filter(([v, kk]) => kk * c - c * 0.5 <= v - hc && v - hc < (kk + 1) * c + c * 0.5).length; }
   }
   if (cons.length && fit < Math.max(2, cons.length * 0.4)) I = 0; // đếm bậc không tin được → bỏ đường bình độ
   // chấm độ cao thấp hẳn so với số đường bình độ bao quanh nó (đếm bậc hay thiếu nên chỉ xét chiều thấp, nới rộng, và chỉ khi khoảng cao đều khớp ≥ 60 % điểm) → nghi đọc thiếu chữ số
@@ -187,13 +249,13 @@ export function landElevation(M, hts, mpp, hc, k, log0 = () => {}) {
       for (let y = box[1]; y < box[3]; y++) for (let x = box[0]; x < box[2]; x++) {
         const i = y * W2 + x, l = L[i]; if (!l || lev[l] !== kk || touch.has(l)) continue;
         if (Rst[l * 5 + 4] < 200 && !spotIn.has(l)) continue;
-        const j = (y - box[1]) * bw + (x - box[0]), pk = base + 0.5 * I; // độ cao thật của đỉnh do bước hiệu chỉnh theo điểm độ cao lo
+        const j = (y - box[1]) * bw + (x - box[0]), pk = base + Math.min(0.5 * I, 0.6 * (peakDL.get(l) || 0) * m2); // vòng nhỏ thì đỉnh chỉ nhô hơn vòng một chút; độ cao thật do bước hiệu chỉnh lo
         E[i] = base + (pk - base) * Math.pow(Math.min(1, DL[j] / Math.max(peakDL.get(l), 1)), 0.7);
       }
     }
   }
   // các đảo: có đường bình độ dùng được hay không
-  const { lab: comp, n: nc } = label(land, W2, H2, true), hasC = new Uint8Array(nc);
+  const hasC = new Uint8Array(nc);
   if (I) for (let i = 0; i < n2; i++) if (O[i] && comp[i]) hasC[comp[i]] = 1;
   // lấp điểm chưa có (nét cam, chữ, dải sát bờ) theo điểm có giá trị gần nhất; mép bờ = hc
   for (let i = 0; i < n2; i++) if (land[i] && dco[i] <= 1 && hasC[comp[i]]) E[i] = hc;
@@ -204,7 +266,7 @@ export function landElevation(M, hts, mpp, hc, k, log0 = () => {}) {
   if (I) {
     const byC = new Map(), R0 = 1500 / m2;
     for (const s of spots) { if (s.kind || s.h.sus) continue; const c = comp[s.i]; if (!c || !hasC[c] || isNaN(E[s.i]) || E[s.i] < hc + 1) continue;
-      const f = Math.max(0.5, Math.min(3, (s.v - hc) / (E[s.i] - hc))); if (!byC.has(c)) byC.set(c, []); byC.get(c).push([s.i % W2, (s.i / W2) | 0, f]); }
+      const f = Math.max(0.5, Math.min(1.8, (s.v - hc) / (E[s.i] - hc))); if (!byC.has(c)) byC.set(c, []); byC.get(c).push([s.i % W2, (s.i / W2) | 0, f]); }
     // tính trên lưới thưa (bước 4) rồi nội suy song tuyến — trường tỷ lệ rất mượt
     const G = 4, gw = Math.ceil(W2 / G) + 1, gh = Math.ceil(H2 / G) + 1, F = new Float32Array(gw * gh).fill(1), arrs = new Map();
     for (const [c, a] of byC) arrs.set(c, Float64Array.from(a.flat()));
@@ -222,28 +284,10 @@ export function landElevation(M, hts, mpp, hc, k, log0 = () => {}) {
       E[i] = hc + (E[i] - hc) * f; }
     log('hiệu chỉnh theo ' + [...byC.values()].reduce((a, b) => a + b.length, 0) + ' điểm độ cao');
   }
-  // đảo không có đường bình độ: đỉnh đặt đúng chấm độ cao (nhiều chấm nhiều đỉnh); số trong ngoặc = độ cao cả hòn, đỉnh ở chỗ xa bờ nhất;
-  // sườn từ mép bờ lên đỉnh theo tỷ lệ khoảng cách tới bờ / (tới bờ + tới đỉnh) mũ 0,85 — hòn cao so với bề ngang thì mũ nhỏ dần tới 0,3
-  // (vách đứng kiểu đá vôi); không có số thì vòm thấp theo cỡ hòn
-  { const D = new Float32Array(n2); for (let i = 0; i < n2; i++) D[i] = land[i] ? dco[i] * m2 : 0;
-    const Db = maskedBlur(D, land, W2, H2, 6); const u = new Float32Array(n2); for (let i = 0; i < n2; i++) u[i] = land[i] ? Math.min(D[i], Db[i]) : 0;
-    const umax = new Float32Array(nc), uarg = new Int32Array(nc).fill(-1);
-    for (let i = 0; i < n2; i++) if (land[i] && u[i] > umax[comp[i]]) { umax[comp[i]] = u[i]; uarg[comp[i]] = i; }
-    const peaks = new Map(); // đảo → [[x, y, H]]
-    for (const s of spots) { const c = comp[s.i]; if (!c || hasC[c] || s.h.sus) continue;
-      if (s.v - hc > Math.max(30, 3 * umax[c])) { flag(s.h, 'quá cao so với hòn'); continue; }   // cao vô lý so với bề ngang hòn
-      const at = s.kind ? uarg[c] : s.i; if (at < 0) continue; if (!peaks.has(c)) peaks.set(c, []); peaks.get(c).push([at % W2, (at / W2) | 0, Math.max(hc + 1, s.v)]); }
-    for (let i = 0; i < n2; i++) {
-      if (!land[i] || hasC[comp[i]]) continue; const c = comp[i], P = peaks.get(c);
-      if (!P) { const H = hc + Math.min(80, 0.6 * umax[c]); E[i] = hc + (H - hc) * Math.pow(u[i] / Math.max(umax[c], 1e-3), 0.85); continue; }
-      const x = i % W2, y = (i / W2) | 0; let e = hc;
-      // hòn nhỏ mà cao (đá vôi): sườn dốc đứng từ mép nước — số mũ nhỏ dần theo tỷ lệ cao / bề ngang (≥ 1,8 lần thì gần như vách)
-      for (const [px, py, H] of P) { const dp = Math.hypot(x - px, y - py) * m2, f = u[i] / Math.max(u[i] + dp, 1e-3), ex = Math.max(0.3, Math.min(0.85, 0.85 - 0.55 * ((H - hc) / Math.max(umax[c], 1) - 0.8))); e = Math.max(e, hc + (H - hc) * Math.pow(f, ex)); }
-      E[i] = e;
-    } }
-  // làm mượt sườn (bỏ bậc thang ở đường bình độ) nhưng giữ mép bờ; dải sát bờ dốc đều từ hc
+  capIsles(E, { land, comp, nc, hasC, dco, rad, spots, lev, L, I, hc, m2, W2, H2, log });
+  // làm mượt sườn (bỏ bậc thang ở đường bình độ) nhưng giữ mép bờ; dải sát bờ (≈ 2 điểm) dốc đều từ hc
   for (let i = 0; i < n2; i++) if (!land[i]) E[i] = 0;
-  const Es = maskedBlur(E, land, W2, H2, 3);
-  for (let i = 0; i < n2; i++) { if (!land[i]) { Es[i] = NaN; continue; } if (dco[i] < 4) Es[i] = hc + (Es[i] - hc) * Math.max(0, dco[i] - 0.5) / 3.5; if (Es[i] < hc) Es[i] = hc; }
+  const Es = maskedBlur(E, land, W2, H2, 3); fixSpots(Es, spots, comp, dco, hc, m2, W2, H2);
+  for (let i = 0; i < n2; i++) { if (!land[i]) { Es[i] = NaN; continue; } if (dco[i] < 2.6) Es[i] = hc + (Es[i] - hc) * Math.max(0, dco[i] - 0.4) / 2.2; if (Es[i] < hc) Es[i] = hc; }
   return { E: Es, land, interval: I, levels: maxk, fit, nSpots: cons.length };
 }

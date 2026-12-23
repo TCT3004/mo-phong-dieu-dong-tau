@@ -18,6 +18,6 @@ self.onmessage = async (e) => {
     else out = await buildDepthModel(m.tiles ? assemble(m.tiles, m.W, m.H, m.TS) : new Uint8Array(m.idx), m.W, m.H, new Uint8Array(m.pal), {
       du: m.du, mpp: m.mpp, snd: m.snd, hts: m.hts, userHts: m.userHts, userSnd: m.userSnd, hc: m.hc,
       onProgress: (f, s) => self.postMessage({ type: 'progress', f, s }), log: (s) => self.postMessage({ type: 'log', s }) });
-    self.postMessage({ type: 'done', model: out }, [out.z.buffer, out.cl.buffer, out.edges.buffer, ...(out.tn ? [out.tn.buffer] : []), ...(out.iso ? [out.iso.off.buffer, out.iso.c.buffer, out.iso.a.buffer] : [])]);
+    self.postMessage({ type: 'done', model: out }, [out.z.buffer, out.cl.buffer, out.edges.buffer, ...(out.tn ? [out.tn.buffer] : []), ...(out.sh ? [out.sh.buffer] : []), ...(out.iso ? [out.iso.off.buffer, out.iso.c.buffer, out.iso.a.buffer] : [])]);
   } catch (err) { self.postMessage({ type: 'error', msg: String((err && err.message) || err) }); }
 };

@@ -17,6 +17,7 @@
 - `shipdraw6.test.mjs`: vỏ nhiều mặt cắt (PCHIP không vượt đỉnh, 5 mặt cắt lấy từ vỏ thì vỏ gần như không đổi, nắn một mặt cắt thì vỏ qua đúng điểm, mặt cắt trùng chỗ), khối tròn xoay, ống / dây / lan can nhiều điểm, khối đùn, chữ và vạch sơn bám vỏ
 - `shore.test.mjs`: đảo chặn thân tàu — đâm thẳng, dạt theo dòng, lùi ra khi dòng đang ép, hòn nhỏ sát mạn, đặt trong đảo (`buried`), lấn sẵn một phần thì chỉ đi ra được
 - `motion.test.mjs`: nhịp sóng, mặt phẳng khớp mặt sóng, lắc dọc vượt độ dốc sóng và nhanh gần gấp đôi ở ×2, ổn định khi khung hình thưa / tua lại; nước tràn boong (`deckflow.js`): ùa vào mũi, chảy về lái, đổ ra mạn, vòng qua thượng tầng, khô dần
+- `coast.test.mjs`: đọc đường bộ uốn mọi hướng / kè / bờ đá trên hải đồ tổng hợp (bỏ kinh vĩ, bình độ, chữ), hòn hẹp không thành cột và đúng số tại chấm, số trong ngoặc theo chấm đỉnh, đường ven biển nằm thấp + ta-luy
 - `cast.test.mjs`: chiếu cảnh 3D — đóng / mở gói số liệu, tàu, địa hình, cầu bến; nội suy khi mạng trồi sụt (không giật lùi, trễ < 0,2 s), mất kết nối thì đứng lại, bài mới / dời gốc
 - `chieu.test.mjs`: máy chủ chiếu `electron/chieu.js` chạy thật trên 127.0.0.1 — mã 6 số, chặn gõ sai, yêu cầu hỏng không làm sập, đẩy số liệu, gói nặng, tối đa 6 màn hình, cổng bận, lọc địa chỉ mạng
 - `radar.test.mjs`: hộp quay cạnh / quay góc / vật tròn chỉ hiện mặt quay về radar; tàu, tàu đậu, phao gọn đúng phương vị ở cả vòng 360°; tàu nào cũng thấy ở mọi thang; núi che phía sau; bãi ngập triều; đổi thang quét nhanh; trời quang không có chấm lạ, mưa to < 1,5 % và mờ

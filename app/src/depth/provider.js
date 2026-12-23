@@ -28,7 +28,7 @@ export class DepthProvider {
       this.loading.delete(r.id);
       if (g) {
         const e = { rec: r, ver: r.ver, xf: r.xf, grid: g.d, gw: g.gw, gh: g.gh, cell: g.cell };
-        if (dm && dm.z) { e.z = dm.z; e.zgw = dm.gw; e.zgh = dm.gh; e.zcell = dm.cell; e.hc = dm.hc; if (dm.cl) (r.dm && r.dm.alg >= 7 ? mergeLand : patchOld)(e, dm); }
+        if (dm && dm.z) { e.z = dm.z; e.zgw = dm.gw; e.zgh = dm.gh; e.zcell = dm.cell; e.hc = dm.hc; if (dm.sh) { e.sh = dm.sh; e.shw = dm.shw; e.roads = dm.roads; e.walls = dm.walls; } if (dm.cl) (r.dm && r.dm.alg >= 7 ? mergeLand : patchOld)(e, dm); }
         this.loaded.set(r.id, e); this.sort(); this.gen++; this.log.push([this.gen, r.bboxMerc]); if (this.log.length > 200) this.log.shift();
       } }).catch(() => this.loading.delete(r.id)));
     return this.loading.get(r.id);
@@ -39,9 +39,17 @@ export class DepthProvider {
   loadedSince(gen0, bb) { return this.log.some(([g, b]) => g > gen0 && bboxIntersects(b, bb)); }
   // bỏ một tờ (xóa khỏi kho, hoặc georef đổi)
   forget(id) { this.loaded.delete(id); this.sort(); this.gen++; }
+  // đường bộ, kè đọc từ hải đồ trong hộp bao Mercator bb: [{ k: 'r' | 'w', p: [[X, Y], …] }]; chỗ nhiều tờ chồng nhau chỉ lấy tờ đang dùng ở chỗ đó
+  lines(bb) {
+    const out = []; for (const e of this.order) { if (!e.roads && !e.walls) continue; if (!bboxIntersects(e.rec.bboxMerc, bb)) continue;
+      for (const [k, Ls] of [['r', e.roads || []], ['w', e.walls || []]]) for (const L of Ls) { let run = []; const end = () => { if (run.length > 1) out.push({ k, p: run }); run = []; };
+        let px = null; for (let i = 0; i < L.length; i += 2) { const q = [L[i], L[i + 1]], n = px ? Math.max(1, Math.ceil(Math.hypot(q[0] - px[0], q[1] - px[1]) / 24)) : 1; // đoạn dài chia nhỏ để cắt đúng mép vùng, mép tờ
+          for (let s = px ? 1 : n; s <= n; s++) { const x = px ? px[0] + (q[0] - px[0]) * s / n : q[0], y = px ? px[1] + (q[1] - px[1]) * s / n : q[1], [X, Y] = e.xf.pxToMerc(x, y); if (X < bb[0] || X > bb[2] || Y < bb[1] || Y > bb[3] || this.sample(X, Y).rec !== e.rec) { end(); continue; } run.push([X, Y]); } px = q; } end(); } }
+    return out;
+  }
   // → { cls (0 đất … 4 sâu), rec, z } hoặc rec = null khi không có hải đồ; z (m, dương = cao hơn số 0 hải đồ) có khi tờ đã đọc độ sâu
   sample(X, Y) {
-    let z = null;
+    let z = null, rk = 0;
     const tryE = (e) => {
       const b = e.rec.bboxMerc; if (X < b[0] || X > b[2] || Y < b[1] || Y > b[3] || !inside(X, Y, e.rec.plyMerc)) return -1;
       if (e.ver !== e.rec.ver) { e.ver = e.rec.ver; e.xf = e.rec.xf; }
@@ -51,9 +59,10 @@ export class DepthProvider {
         const fx = Math.max(0, Math.min(e.zgw - 1.001, px / e.zcell - 0.5)), fy = Math.max(0, Math.min(e.zgh - 1.001, py / e.zcell - 0.5)), x0 = fx | 0, y0 = fy | 0, ax = fx - x0, ay = fy - y0, o = y0 * e.zgw + x0;
         z = ((e.z[o] * (1 - ax) + e.z[o + 1] * ax) * (1 - ay) + (e.z[o + e.zgw] * (1 - ax) + e.z[o + e.zgw + 1] * ax) * ay) / 10;
       }
+      if (e.sh) rk = e.sh[((py / 16) | 0) * e.shw + ((px / 16) | 0)] || 0; // bờ đá
       const v = e.grid[gy * e.gw + gx]; return v === 255 ? 4 : v;
     };
-    for (const e of this.order) { const c = tryE(e); if (c >= 0) return { cls: c, rec: e.rec, z }; }
+    for (const e of this.order) { const c = tryE(e); if (c >= 0) return { cls: c, rec: e.rec, z, rk }; }
     return { cls: 4, rec: null, z: null };
   }
 }

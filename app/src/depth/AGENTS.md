@@ -8,7 +8,7 @@
 
 | File | Trách nhiệm |
 |---|---|
-| `provider.js` | `DepthProvider`: `ensure(bbox)` nạp lưới lớp + lưới z (mô hình độ sâu, nếu có) các tờ trong vùng, `sample(X, Y)` → `{ cls, rec, z }` (tờ chi tiết nhất có PLY chứa điểm; z nội suy song tuyến giữa tâm 4 ô, m, dương = cao hơn số 0 hải đồ; null khi tờ chưa đọc độ sâu), `drop`, `forget`, `loadedSince`; `mergeLand` (tờ đã đọc độ sâu: đất / bãi / nước lấy theo lớp ô của mô hình), `patchOld` (mô hình `alg` < 7 chờ dựng lại: chỗ mô hình cho là đất mà màu hải đồ là nước thì lấy độ sâu ô bên cạnh) |
+| `provider.js` | `DepthProvider`: `ensure(bbox)` nạp lưới lớp + lưới z (mô hình độ sâu, nếu có) các tờ trong vùng, `sample(X, Y)` → `{ cls, rec, z }` (tờ chi tiết nhất có PLY chứa điểm; z nội suy song tuyến giữa tâm 4 ô, m, dương = cao hơn số 0 hải đồ; null khi tờ chưa đọc độ sâu), `rk` = 1 chỗ bờ đá, `lines(bb)` (đường bộ, kè trong hộp bao, chỗ chồng nhau lấy theo tờ đang dùng), `drop`, `forget`, `loadedSince`; `mergeLand` (tờ đã đọc độ sâu: đất / bãi / nước lấy theo lớp ô của mô hình), `patchOld` (mô hình `alg` < 7 chờ dựng lại: chỗ mô hình cho là đất mà màu hải đồ là nước thì lấy độ sâu ô bên cạnh) |
 
 ## Local Contracts
 

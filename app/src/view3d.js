@@ -1,6 +1,6 @@
 // Cảnh 3D đơn giản: mặt nước, địa hình dựng từ hải đồ, tàu, cầu bến, đèn/phao, dây và xích neo.
 import * as THREE from 'three';
-import { sampleWorld, DEF_CLASS_DEPTH } from './chartsys.js';
+import { sampleWorld, coastLines, DEF_CLASS_DEPTH } from './chartsys.js';
 import { body2w } from './world.js';
 import { buildModel } from './shipdraw/model.js';
 import { modelGroup, skyEnv, accMesh } from './shipdraw/mesh3.js';
@@ -11,6 +11,7 @@ import { Wake } from './wake.js';
 import { ShipMotion, waveFit } from './motion.js';
 import { DeckWater } from './deckwater.js';
 import { buildScenery } from './scenery.js';
+import { relief, layRoads, buildShore, landMaterial } from './shorescape.js';
 import { MooredView } from './moored3d.js';
 import { TrafficView } from './traffic3d.js';
 import { navIntensity } from './navlights.js';
@@ -212,9 +213,9 @@ export class View3D {
     for (let x = axis[axis.length - 1] + d0; x <= D; x += d0) axis.push(x);
     for (let st = d0, x = axis[axis.length - 1]; x < F;) { st = Math.min(dMax, st * 1.12); x += st; axis.push(x); }
     const ax = [...axis.slice(1).reverse().map((v) => -v), ...axis], n = ax.length, xs = ax.map((v) => cx + v), ys = ax.map((v) => cy + v);
-    const cls = new Uint8Array(n * n), dep = new Float32Array(n * n), zz = new Float32Array(n * n).fill(NaN); let any = false;
+    const cls = new Uint8Array(n * n), dep = new Float32Array(n * n), zz = new Float32Array(n * n).fill(NaN), rk = new Uint8Array(n * n); let any = false;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const o = j * n + i, q = sampleWorld(xs[i], ys[j]); let c = q.rec ? q.cls : 4;
+      const o = j * n + i, q = sampleWorld(xs[i], ys[j]); let c = q.rec ? q.cls : 4; if (q.rk) rk[o] = 1;
       if (q.rec && q.z !== null) { zz[o] = q.z; const hc = q.rec.dm && q.rec.dm.hc ? q.rec.dm.hc : 3; c = q.z > hc - 0.05 ? 0 : q.z >= 0 ? 1 : c < 2 ? 2 : c; } // tờ đã đọc số: lớp theo độ cao thật
       cls[o] = c; dep[o] = q.rec ? (q.z !== null ? -q.z : (q.rec.classDepth || DEF_CLASS_DEPTH)[c]) : W.noChartDepth; if (c < 2) any = true;
     }
@@ -227,10 +228,10 @@ export class View3D {
         wet(Math.min(...px), Math.max(...px), Math.min(...py), Math.max(...py), (x, y) => { const t = (x - g.ax) * g.tx + (y - g.ay) * g.ty, sd = (x - g.ax) * g.nx + (y - g.ay) * g.ny; return t > -E && t < g.len + E && sd > -back && sd < F; }, g.depth); }
       for (const sh of W.objs.ships || []) { const p = sh.hdg * Math.PI / 180, sn = Math.sin(p), cs = Math.cos(p), R = sh.L / 2 + 8;
         wet(sh.x - R, sh.x + R, sh.y - R, sh.y + R, (x, y) => { const dx = x - sh.x, dy = y - sh.y; return Math.abs(dx * sn + dy * cs) < sh.L / 2 + 6 && Math.abs(dx * cs - dy * sn) < sh.B / 2 + 6; }, sh.T + 2); } }
-    this.terrRaw = { n, cx, cy, ax: Float32Array.from(ax), cls, dep, zz, Df: axis[Math.floor(D / d0)] || D };
+    const Df = axis[Math.floor(D / d0)] || D; this.terrRaw = { n, cx, cy, ax: Float32Array.from(ax), cls, dep, zz, rk, Df, lines: coastLines(cx, cy, Math.min(D, 4500)) };
     this.meshTerrain(W, this.terrRaw);
   }
-  // dựng lưới địa hình từ lưới mẫu { n, cx, cy, ax: khoảng cách tới tâm từng hàng, cls: lớp, dep: độ sâu, zz: độ cao đọc từ hải đồ (NaN: chưa đọc) }
+  // dựng lưới địa hình từ lưới mẫu { n, cx, cy, ax: khoảng cách tới tâm từng hàng, cls: lớp, dep: độ sâu, zz: độ cao đọc từ hải đồ (NaN: chưa đọc), rk: 1 = bờ đá, lines: đường bộ, kè }
   meshTerrain(W, raw) {
     const { n, cx, cy, cls, dep, zz } = raw, xs = Array.from(raw.ax, (v) => cx + v), ys = Array.from(raw.ax, (v) => cy + v), dist = new Float32Array(n * n); for (let o = 0; o < n * n; o++) dist[o] = cls[o] === 0 ? 1e9 : 0;
     // khoảng cách từ đất tới mép nước (m) để dựng đồi cao dần vào trong
@@ -246,6 +247,8 @@ export class View3D {
       else { h = -dep[o]; r = 0.2; g = 0.33; b = 0.34; }
       pos[o * 3] = x; pos[o * 3 + 1] = h; pos[o * 3 + 2] = -y; col[o * 3] = r; col[o * 3 + 1] = g; col[o * 3 + 2] = b;
     }
+    for (let j = 1; j < n; j++) for (let i = 1; i < n; i++) { const o = j * n + i; if (cls[o] !== 0 || dist[o] > 9e4) continue; const h = pos[o * 3 + 1]; pos[o * 3 + 1] = Math.max(Math.min(h, 3), h + relief(xs[i], ys[j], h, dist[o], Math.max(dx(i), dy(j)))); } // gồ ghề tự nhiên, không hạ dưới mép bờ
+    const TT = { xs, ys, n, cls, pos, rk: raw.rk, dist, cx, cy, D: raw.Df, segs: (W.segs || []).filter((q) => !q.ship) }, LN = raw.lines || { roads: [], walls: [] }, roads = layRoads(TT, LN.roads, Math.min(raw.Df, 4500), LN.walls);
     const ind = [];
     for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
       const a = j * n + i, b2 = a + 1, c2 = a + n, d2 = c2 + 1;
@@ -253,10 +256,11 @@ export class View3D {
       ind.push(a, b2, c2, b2, d2, c2);
     }
     if (!ind.length) return;
-    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setIndex(new THREE.BufferAttribute(new Uint32Array(ind), 1)); geo.computeVertexNormals();
-    this.terrain = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true })); this.terrain.frustumCulled = false; this.scene.add(this.terrain);
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setIndex(new THREE.BufferAttribute(new Uint32Array(ind), 1)); geo.setAttribute('aRk', new THREE.BufferAttribute(Float32Array.from(raw.rk && raw.rk.length ? raw.rk : new Uint8Array(n * n)), 1)); geo.computeVertexNormals();
+    this.terrain = new THREE.Mesh(geo, landMaterial(THREE, this.landU || (this.landU = { tide: { value: 0 }, t: { value: 0 } }))); this.terrain.frustumCulled = false; this.scene.add(this.terrain);
+    try { this.terrain.add(this.shore = buildShore(THREE, TT, roads, LN.walls, { low: 600, mid: 1600, high: 3200, max: 5000 }[this.qn] || 3200)); } catch (err) { console.warn('bờ biển', err); }
     // cây, nhà, kho trên bờ (vùng lưới mịn), gắn vào địa hình để lên xuống theo triều
-    try { this.scen = buildScenery(THREE, { xs, ys, n, cls, dist, pos, cx, cy, D: raw.Df, segs: (W.segs || []).filter((q) => !q.ship), glow: this.glow }, this.qn); if (this.scen) this.terrain.add(this.scen); } catch (err) { console.warn('cảnh trên bờ', err); this.scen = null; }
+    try { this.scen = buildScenery(THREE, { xs, ys, n, cls, dist, pos, cx, cy, D: raw.Df, segs: TT.segs, roads, glow: this.glow }, this.qn); if (this.scen) this.terrain.add(this.scen); } catch (err) { console.warn('cảnh trên bờ', err); this.scen = null; }
   }
   // tàu đậu ở cảng: pmap = ref → thông số tàu trong kho
   setMoored(list, pmap) { this.ver.objs++; this.mooredP = pmap || {}; this.moored.set(list || [], pmap || {}); }
@@ -360,7 +364,7 @@ export class View3D {
     this.shipG.position.set(st.x, mo.z, -st.y); this.shipG.rotation.set(mo.p, -st.psi, mo.r, 'YXZ');
     if (this.flags) { const to = e.awTo !== undefined ? e.awTo : ((e.wDir || 0) + 180) * Math.PI / 180; this.flags.update(e.t || 0, to - st.psi, e.awKn !== undefined ? e.awKn : e.wKn || 0); }
     this.shipG.updateMatrixWorld(true);
-    if (this.terrain) this.terrain.position.y = -e.tide;
+    if (this.terrain) { this.terrain.position.y = -e.tide; if (this.landU) { this.landU.tide.value = e.tide; this.landU.t.value = (e.wt || e.t || 0) % 6283; } }
     for (const o of this.objG.children) if (o.userData.fix !== undefined) o.position.y = o.userData.fix - e.tide;
     this.objG.position.y = 0;
     // ánh sáng
