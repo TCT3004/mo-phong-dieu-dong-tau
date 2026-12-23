@@ -5,7 +5,7 @@ import { outline, b2w, freeboard } from './moored.js';
 
 export const RANGES = [0.25, 0.5, 0.75, 1.5, 3, 6, 12, 24];
 const RINGS = { 0.25: 0.05, 0.5: 0.1, 0.75: 0.25, 1.5: 0.25, 3: 0.5, 6: 1, 12: 2, 24: 4 };
-const NB = 1024, NR = 300;
+const NB = 1024, NR = 300, MARG = 19; // MARG: chừa quanh mặt radar cho số phương vị (điểm ảnh)
 const hash = (x, y) => { let h = (x * 374761393 + y * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
 // mật độ nhiễu mưa theo "ô mưa" (vùng mưa dày / thưa cỡ 2 km), nội suy mượt giữa các nút lưới
@@ -96,7 +96,7 @@ export class Radar {
     }
   }
   buildLut(N) {
-    const R = N / 2 - 14, ab = new Uint16Array(N * N), rj = new Uint16Array(N * N), inn = new Uint8Array(N * N);
+    const R = N / 2 - MARG, ab = new Uint16Array(N * N), rj = new Uint16Array(N * N), inn = new Uint8Array(N * N);
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
       const dx = x - N / 2 + 0.5, dy = N / 2 - y - 0.5, r = Math.hypot(dx, dy), i = y * N + x;
       if (r >= R) continue; inn[i] = 1;
@@ -120,7 +120,7 @@ export class Radar {
       const k = Math.min(1, (0.45 + 0.55 * v / 255) * fade[b]), r = 255 * k, gg = 40 + 200 * k, bb = 10 + 30 * k;
       out[i] = 0xff000000 | (bb << 16) | (gg << 8) | (r | 0);
     }
-    const ox = (w - N) / 2, oy = (h - N) / 2, cx = ox + N / 2, cy = oy + N / 2, R = L.R;
+    const ox = (w - N) / 2, oy = 0, cx = ox + N / 2, cy = N / 2, R = L.R; // mặt radar sát mép trên khung
     g.clearRect(0, 0, w, h); g.putImageData(this.img, ox | 0, oy | 0);
     const rot = this.mode === 'H' ? -S.psi : 0, rM = this.range * NM, k = R / rM;
     const cr = Math.cos(rot), sr = Math.sin(rot), toS = (x, y) => { const dx = (x - S.x) * k, dy = (y - S.y) * k; return [cx + dx * cr + dy * sr, cy - (dy * cr - dx * sr)]; };
@@ -150,7 +150,7 @@ export class Radar {
   }
   // điểm bấm trên màn → tọa độ thật
   pick(sx, sy, S) {
-    const w = this.cv.width, h = this.cv.height, cx = w / 2, cy = h / 2, R = this.lut ? this.lut.R : Math.min(w, h) / 2 - 14, k = R / (this.range * NM);
+    const w = this.cv.width, h = this.cv.height, cx = w / 2, cy = Math.max(120, Math.min(w, h)) / 2, R = this.lut ? this.lut.R : Math.min(w, h) / 2 - MARG, k = R / (this.range * NM);
     const rot = this.mode === 'H' ? -S.psi : 0, X = (sx - cx) / k, Y = (cy - sy) / k, c = Math.cos(rot), s = Math.sin(rot);
     return { x: S.x + X * c - Y * s, y: S.y + X * s + Y * c };
   }

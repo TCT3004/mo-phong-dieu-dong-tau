@@ -391,7 +391,6 @@ export class View3D {
     let pos, yaw = st.psi, pitchC = -3;
     if (view === 'wingP') pos = P(d.bridgeX, -(d.wingY || d.B * 0.56), d.eye);
     else if (view === 'wingS') pos = P(d.bridgeX, d.wingY || d.B * 0.56, d.eye);
-    else if (view === 'aft') { pos = P(d.bridgeX - 6, 0, d.eye + 1); yaw = st.psi + Math.PI; }
     else if (view === 'top') { pos = new THREE.Vector3(st.x, 420 * lk.dist, -st.y); pitchC = -89.9; }
     else if (view === 'follow') { const dd = d.L * 1.6 * lk.dist, a = st.psi + Math.PI + lk.yaw * Math.PI / 180; pos = new THREE.Vector3(st.x + Math.sin(a) * dd, d.L * 0.45 * lk.dist + 8, -(st.y + Math.cos(a) * dd)); c.position.copy(pos); c.fov = 50; c.up.set(0, 1, 0); c.lookAt(st.x, 6, -st.y); }
     else pos = P(d.bridgeX, d.eyeY || 0, d.eye);

@@ -20,7 +20,7 @@ function tideTip(e) {
 let mini = null, radar = null, mapScale = 4, panel = 'day', lastLog = -1, built = '', telLink = true;
 const mapOff = { x: 0, y: 0 }, routeSt = {}, telDrag = {};
 let fogNext = 0;
-const VIEWS = [['bridge', 'Buồng lái'], ['wingP', 'Cánh gà trái'], ['wingS', 'Cánh gà phải'], ['aft', 'Nhìn về lái'], ['top', 'Trên cao'], ['follow', 'Bám theo tàu']];
+const VIEWS = [['bridge', 'Buồng lái'], ['wingP', 'Cánh gà trái'], ['wingS', 'Cánh gà phải'], ['top', 'Trên cao'], ['follow', 'Bám theo tàu']];
 export const runState = { view: 'bridge' };
 const rT = (a) => { const r = Math.round(a); return r < 0 ? 'Trái ' + -r + '°' : r > 0 ? 'Phải ' + r + '°' : '0°'; };
 const seg = (el, opts, cur, cb) => { el.innerHTML = opts.map((o) => `<button data-v="${o[0]}" class="${String(o[0]) === String(cur) ? 'on' : ''}">${o[1]}</button>`).join(''); el.onclick = (e) => { const v = e.target.dataset.v; if (v !== undefined) cb(v); }; };
@@ -53,7 +53,7 @@ export function initRun() {
     <section class="cc">
       <div class="cch"><b>RADAR</b><span class="flex" style="gap:4px;align-items:center"><button class="btn sm" id="rzOut" aria-label="Giảm cự ly radar">−</button><span class="mono" id="rRange" style="min-width:58px;text-align:center"></span><button class="btn sm" id="rzIn" aria-label="Tăng cự ly radar">+</button><span class="seg" id="rMode"></span></span></div>
       <div class="rbox"><canvas id="radar" style="cursor:crosshair;touch-action:none"></canvas></div>
-      <div class="rfoot mono" id="rFoot"></div>
+      <div class="rfoot" id="rFoot"></div>
     </section>
     <section class="cc conn">
       <div class="cgrid">
@@ -323,16 +323,16 @@ export function uiTick() {
   // điểm đo
   const tv = s.tgt && s.traffic ? s.traffic.list.find((q) => q.id === s.tgt) : null; if (s.tgt && !tv) s.tgt = null;
   if (tv) s.mark = { x: tv.x, y: tv.y }; // điểm đo bám theo mục tiêu
-  const mk = s.mark; let mt = '', rf = '';
-  if (mk) { const dd = Math.hypot(mk.x - S.x, mk.y - S.y), bb = brgDeg(mk.x - S.x, mk.y - S.y), tt = d.sog > 0.3 ? dd / (d.sog * KN) : 0; mt = 'Điểm chọn: ' + fmtDist(dd) + ' · ' + pad3(bb) + '°' + (tt ? ' · ' + Math.floor(tt / 60) + "' " + String(Math.round(tt % 60)).padStart(2, '0') + '"' : ''); rf = 'EBL ' + bb.toFixed(1).padStart(5, '0') + '° · VRM ' + fmtDist(dd); }
+  const mk = s.mark; let mt = '', rf = ''; const ln = (t, b) => `<div${b ? ' class="b"' : ''}>${t}</div>`;
+  if (mk) { const dd = Math.hypot(mk.x - S.x, mk.y - S.y), bb = brgDeg(mk.x - S.x, mk.y - S.y), tt = d.sog > 0.3 ? dd / (d.sog * KN) : 0; mt = 'Điểm chọn: ' + fmtDist(dd) + ' · ' + pad3(bb) + '°' + (tt ? ' · ' + Math.floor(tt / 60) + "' " + String(Math.round(tt % 60)).padStart(2, '0') + '"' : ''); rf = ln('Điểm chọn', 1) + ln('Phương vị ' + bb.toFixed(1).padStart(5, '0').replace('.', ',') + '° · cách ' + fmtDist(dd)) + (tt ? ln('Tới nơi sau ' + Math.floor(tt / 60) + "' " + String(Math.round(tt % 60)).padStart(2, '0') + '"') : ''); }
   if (tv) { // mục tiêu: tàu khác — phương vị, khoảng cách, hướng / tốc độ, CPA / TCPA so với tàu mình
     const vx = tv.u * Math.sin(tv.psi) + S.cE, vy = tv.u * Math.cos(tv.psi) + S.cN, sog = Math.hypot(vx, vy) / KN, cog = brgDeg(vx, vy), rx = tv.x - S.x, ry = tv.y - S.y, wx = vx - d.gE, wy = vy - d.gN, w2 = wx * wx + wy * wy;
     const tc = w2 > 1e-6 ? -(rx * wx + ry * wy) / w2 : 0, cpa = tc > 0 ? Math.hypot(rx + wx * tc, ry + wy * tc) : Math.hypot(rx, ry);
     const tcs = tc > 0 ? Math.floor(tc / 60) + "'" + String(Math.round(tc % 60)).padStart(2, '0') + '"' : 'đã qua';
-    rf = 'MT ' + pad3(brgDeg(rx, ry)) + '° ' + fmtDist(Math.hypot(rx, ry)) + ' · CPA ' + fmtDist(cpa) + ' · ' + tcs; // chân radar hẹp: gọn
-    mt = 'Mục tiêu: ' + tv.name + (tv.fishing ? ' (đang đánh cá)' : '') + ' · ' + pad3(brgDeg(rx, ry)) + '° ' + fmtDist(Math.hypot(rx, ry)) + ' · đi ' + pad3(cog) + '° ' + sog.toFixed(1).replace('.', ',') + ' hl/h · CPA ' + fmtDist(cpa) + (tc > 0 ? ' sau ' + tcs : ' (đã qua)');
+    // số liệu mục tiêu chỉ hiện ở ô dưới radar, không hiện trên hải đồ
+    mt = ''; rf = ln(esc(tv.name) + (tv.fishing ? ' (đang đánh cá)' : ''), 1) + ln('Phương vị ' + pad3(brgDeg(rx, ry)) + '° · cách ' + fmtDist(Math.hypot(rx, ry))) + ln('Đi ' + pad3(cog) + '° · ' + sog.toFixed(1).replace('.', ',') + ' hl/h') + ln('CPA ' + fmtDist(cpa) + (tc > 0 ? ' · sau ' + tcs : ' · đã qua'));
   }
-  set('markInfo', mt); set('rFoot', rf || 'Bấm lên radar để đo phương vị / khoảng cách, bấm vào tàu khác để xem CPA / TCPA · chuột phải để bỏ');
+  set('markInfo', mt); { const e = $('#rFoot'), h = rf || '<div class="muted">Bấm lên radar để đo phương vị, khoảng cách. Bấm vào tàu khác để xem CPA, TCPA. Chuột phải để bỏ.</div>'; if (e._h !== h) { e._h = h; e.innerHTML = h; } }
   set('rRange', String(radar.range).replace('.', ',') + ' Hl');
   const night = sunEl(s.day0 + s.t, A.env.light) < 4; $('#band').classList.toggle('night', night);
   drawTape(hd, s.helm.mode !== 'rudder' ? s.helm.target : null, night); drawMini(d, night); drawPanel();
@@ -435,7 +435,7 @@ function drawMini(d, night) {
   const nm = mini.ref ? mini.ref.name : A.W.hasCharts() ? 'Ngoài vùng hải đồ' : 'Biển trống (chưa nạp hải đồ)'; if ($('#mapName').textContent !== nm) $('#mapName').textContent = nm;
   const bs = A.W.segs.filter((q) => !q.ship); let info = '';
   if (bs.length) { let bd = 1e9, bb = 0; for (const q2 of bs) { const mx = (q2.ax + q2.bx) / 2, my = (q2.ay + q2.by) / 2, dd = Math.hypot(mx - S.x, my - S.y); if (dd < bd) { bd = dd; bb = Math.atan2(mx - S.x, my - S.y) / D2R; } } info = 'Tới cầu bến: ' + fmtDist(bd) + ' · ' + pad3(bb) + '°'; }
-  $('#mapInfo').textContent = info; $('#mapInfoBox').style.display = info || s.mark ? 'block' : 'none';
+  $('#mapInfo').textContent = info; $('#mapInfoBox').style.display = info || (s.mark && !s.tgt) ? 'block' : 'none';
   const bar = [50, 100, 200, 0.25 * NM, 0.5 * NM, NM, 2 * NM, 5 * NM].find((m) => m / mapScale >= 40) || 5 * NM;
   $('#mapScale').innerHTML = `<div style="width:${(bar / mapScale).toFixed(0)}px;height:4px;border:1px solid #E6EDF2;border-top:0;margin:0 auto 2px"></div>${bar < 300 ? bar + ' m' : String(bar / NM).replace('.', ',') + ' Hl'}`;
 }
