@@ -21,9 +21,9 @@ export function paletteInfo(pal, coreL = 80) {
     const r = pal[i * 3], g = pal[i * 3 + 1], b = pal[i * 3 + 2], L = 0.299 * r + 0.587 * g + 0.114 * b, sat = Math.max(r, g, b) - Math.min(r, g, b);
     lum[i] = L; dark[i] = Math.max(0, Math.min(255, Math.round(255 - L)));
     core[i] = L < coreL && sat < 60 ? 1 : 0; soft[i] = L < 175 && sat < 70 ? 1 : 0;
-    if (L > 185 && b >= 215) cls[i] = 1;
+    if (L > 185 && b >= 215) cls[i] = r - g < 25 ? 1 : 0; // hồng nhạt (viền nét in tím) không phải nước
     else if (L > 185 && b < 215 && g > 235 && r < 225) cls[i] = 2;
-    else if (L > 170 && b < 200 && r > 230) cls[i] = 3;
+    else if (L > 170 && b < 200 && r > 230 && g > b + 15) cls[i] = 3; // đất vàng / cam; hồng, tím (hoa la bàn, cáp, phân luồng: g ≤ b) là nét in
     land[i] = cls[i] === 3 ? 1 : 0;
     orange[i] = r > 230 && g < 246 && b < 160 && r - b > 80 ? 1 : 0;
     line[i] = r - g >= 20 && r - b >= 70 && L < 236 ? 1 : 0; // nét cam / nâu (đường bình độ trên đất) và chỗ nét cam lẫn nét đen
@@ -31,6 +31,35 @@ export function paletteInfo(pal, coreL = 80) {
   }
   return { lum, cls, core, soft, orange, white, dark, land, line, pal };
 }
+
+// Mảng đất / bãi giả: viền chữ số, nét in, vết ố giấy có vài điểm ảnh trùng màu đất. Vùng thật thì có chỗ đặc ≥ 3×3 điểm ảnh gốc,
+// hoặc (hòn tí hon, dải đê hẹp) có điểm đúng màu đất chính của tờ và nét viền đen bao quanh; viền chữ số thì màu lai, một phía là nét, phía kia là nước.
+// mask: 1 = điểm (ô) thuộc đất / bãi, solid: 1 = điểm chứa chỗ đặc, dark, main (có thể không có): 1 = có nét tối / có điểm đúng màu chính (mainColors); tiny: vùng đặc nhỏ hơn cỡ này mà khác màu chính thì phải có nét tối ở quanh (không thì là vết ố giấy)
+// → đặt mask = 0 cho các vùng giả (sửa ngay trên mask), trả số vùng bỏ
+export function dropSpecks(mask, solid, W, H, dark = null, tiny = 0, main = null) {
+  const { lab, n, st } = label(mask, W, H, true), ok = new Uint8Array(n); let k = 0;
+  for (let i = 0; i < mask.length; i++) if (solid[i] && lab[i]) ok[lab[i]] = 1;
+  const mc = new Uint8Array(n); if (main) for (let i = 0; i < mask.length; i++) if (main[i] && lab[i]) mc[lab[i]] = 1;
+  if (dark) for (let c = 1; c < n; c++) {
+    if (ok[c] && st[c * 5 + 4] >= tiny) continue; const x0 = Math.max(0, st[c * 5] - 1), y0 = Math.max(0, st[c * 5 + 1] - 1), x1 = Math.min(W - 1, st[c * 5 + 2] + 1), y1 = Math.min(H - 1, st[c * 5 + 3] + 1); let ring = 0, dk = 0;
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { // các điểm kề ngay quanh vùng
+      const i = y * W + x; if (lab[i] === c) continue; let near = false; for (let yy = Math.max(0, y - 1); yy <= Math.min(H - 1, y + 1) && !near; yy++) for (let xx = Math.max(0, x - 1); xx <= Math.min(W - 1, x + 1); xx++) if (lab[yy * W + xx] === c) { near = true; break; }
+      if (near) { ring++; if (dark[i]) dk++; } }
+    const f = ring ? dk / ring : 1; ok[c] = ok[c] ? (f >= 0.15 || mc[c] ? 1 : 0) : mc[c] && f >= 0.5 ? 1 : 0;
+  }
+  for (let c = 1; c < n; c++) if (!ok[c]) k++;
+  if (k) for (let i = 0; i < mask.length; i++) if (lab[i] && !ok[lab[i]]) mask[i] = 0;
+  return k;
+}
+// màu gần đúng màu đất / màu bãi chính (nhiều điểm ảnh nhất) của tờ, và màu cam đường bình độ (hòn tí hon có khi bị nét cam lấp kín lòng): [256] 0 / 1
+export function mainColors(idx, P) {
+  const cnt = new Float64Array(256), out = new Uint8Array(256); for (let i = 0; i < idx.length; i += 7) cnt[idx[i]]++;
+  for (const k of [2, 3]) { let m = -1; for (let i = 0; i < 256; i++) if (P.cls[i] === k && cnt[i] && (m < 0 || cnt[i] > cnt[m])) m = i; if (m < 0) continue; for (let i = 0; i < 256; i++) if (P.cls[i] === k && Math.hypot(P.pal[i * 3] - P.pal[m * 3], P.pal[i * 3 + 1] - P.pal[m * 3 + 1], P.pal[i * 3 + 2] - P.pal[m * 3 + 2]) < 14) out[i] = 1; }
+  if (P.line) for (let i = 0; i < 256; i++) if (P.line[i] && P.pal[i * 3 + 1] - P.pal[i * 3 + 2] > 60) out[i] = 1;
+  return out;
+}
+// điểm ảnh i (cột x) là tâm một ô 3×3 cùng thỏa ok[màu]
+export const solid3 = (idx, W, H, x, y, ok) => { if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1) return false; for (let j = -1; j < 2; j++) { const o = (y + j) * W + x; if (!ok[idx[o - 1]] || !ok[idx[o]] || !ok[idx[o + 1]]) return false; } return true; };
 
 // màu nước (tô theo dải độ sâu: thường xanh đậm 0–2 m, xanh nhạt 2–5 m, trắng > 5 m) → số hiệu 1…n theo độ sáng tăng dần
 // (tối hơn = nông hơn); màu nước phụ (ít điểm ảnh) gộp vào màu chính gần nhất. Trả { TI: Uint8 (chỉ số màu → số hiệu, 0 = không phải nước), n }

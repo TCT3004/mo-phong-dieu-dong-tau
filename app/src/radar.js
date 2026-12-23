@@ -28,6 +28,7 @@ function cast(P, sx, sy) {
   }
   return n > 1 ? { t1, t2, cos } : null; // chỉ cắt một lần: radar nằm trong đường bao
 }
+const RAIN = 0.12; // mật độ nhiễu mưa (người dùng muốn rất ít); ngoài mưa và chút nhiễu sóng sát tàu thì không có chấm nhiễu nào khác
 const BEAM = 0.0105, PULSE = 10; // nửa búp sóng ngang (rad), độ dài xung (m) = độ dày vệt
 export class Radar {
   constructor(cv) {
@@ -50,7 +51,7 @@ export class Radar {
   step(dt, W, S, waveH, rain, ships, opt = {}) {
     this.acc += dt * 0.4 * NB; let n = Math.floor(this.acc); this.acc -= n; if (n > NB / 4) n = NB / 4; if (this.fast > 0) { const k = Math.min(this.fast, 60); n += k; this.fast -= n; }
     if (!n) return; const rM = this.range * NM, dr = rM / NR, mpp = rM / (this.lut ? this.lut.R : 150), hA = opt.hA || 15, tide = opt.tide || 0;
-    const segs = (W.segs || []).filter((s) => !s.ship), T = this.targets(W, S, ships, rM), sea = Math.min(0.5, (waveH || 0) * 0.18) * Math.min(1, dr / 9), rc = Math.min(1, rain || 0), cell = Math.max(12, dr);
+    const segs = (W.segs || []).filter((s) => !s.ship), T = this.targets(W, S, ships, rM), sea = Math.min(0.1, (waveH || 0) * 0.035) * Math.min(1, dr / 9), rc = Math.min(1, rain || 0), cell = Math.max(12, dr);
     // trước mép cầu bến là nước dù hải đồ tô đất (như địa hình 3D)
     const wet = (x, y) => { for (const g of segs) { const sd = (x - g.ax) * g.nx + (y - g.ay) * g.ny; if (sd <= 0 || sd >= 70) continue; const t = (x - g.ax) * g.tx + (y - g.ay) * g.ty; if (t > -15 && t < g.len + 15) return true; } return false; };
     const hits = []; let hn = 0; const now = performance.now();
@@ -84,10 +85,9 @@ export class Radar {
             if (ex > 0) v = run <= Math.max(16, 2.4 * mpp) ? 255 : ex > 0.6 ? 115 + Math.min(140, ex * 14) : r1 < 0.12 ? 80 : 0;
             E = Math.max(E, (z + hh * 0.5 - hA) / d);
           } else if (dry && z > 0) { run = 0; const c2 = Math.max(6, dr); if ((z - hA) / d >= E && hash(Math.floor(x / c2), Math.floor(y / c2)) < 0.35) v = 110; E = Math.max(E, (z - hA) / d); } // bãi đang lộ trên mặt nước
-          else { run = 0; if (sea && d < 700 && -hA / d >= E && Math.random() < sea * Math.exp(-d / 220)) v = 120; }
+          else { run = 0; if (sea && d < 400 && -hA / d >= E && Math.random() < sea * Math.exp(-d / 110)) v = 75; }
         }
-        if (rc) { if (v) v *= 1 - 0.5 * rc * Math.min(1, d / 15000); if (Math.random() < rc * 0.45 * dr / 1000 * Math.exp(-d / 8000) * cellK(S.x + sx * d, S.y + sy * d)) v = Math.max(v, 45 + 60 * Math.random()); }
-        if (Math.random() < 0.0007) v = Math.max(v, 60);
+        if (rc) { if (v) v *= 1 - 0.25 * rc * Math.min(1, d / 15000); if (Math.random() < rc * RAIN * Math.min(0.06, dr / 1000) * Math.exp(-d / 8000) * cellK(S.x + sx * d, S.y + sy * d)) v = Math.max(v, 35 + 45 * Math.random()); }
         buf[row + j] = v;
       }
       for (let j = NR - 1; j > 0; j--) if (buf[row + j - 1] > buf[row + j]) buf[row + j] = Math.max(buf[row + j], buf[row + j - 1] * 0.85);
@@ -117,7 +117,8 @@ export class Radar {
       if (!L.inn[i]) { out[i] = 0; continue; }
       const b = (L.ab[i] + hdgB + NB) % NB, j = L.rj[i], v0 = this.buf[b * NR + j], v = Math.max(v0, this.buf[((b + 1) % NB) * NR + j] * 0.9, this.buf[((b + NB - 1) % NB) * NR + j] * 0.9);
       if (!v) { out[i] = bg; continue; }
-      const k = Math.min(1, (0.45 + 0.55 * v / 255) * fade[b]), r = 255 * k, gg = 40 + 200 * k, bb = 10 + 30 * k;
+      const k = Math.min(1, (v < 110 ? v * 0.00625 : 0.45 + 0.55 * v / 255) * fade[b]), // nhiễu (< 110) mờ hẳn so với mục tiêu
+        r = 255 * k, gg = 40 + 200 * k, bb = 10 + 30 * k;
       out[i] = 0xff000000 | (bb << 16) | (gg << 8) | (r | 0);
     }
     const ox = (w - N) / 2, oy = 0, cx = ox + N / 2, cy = N / 2, R = L.R; // mặt radar sát mép trên khung

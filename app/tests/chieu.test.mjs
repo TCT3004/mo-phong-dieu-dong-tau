@@ -55,7 +55,7 @@ test('cổng bận thì sang cổng kế tiếp', async () => {
   const A = await up(), B = new CastServer({ html: () => '', code: '111111' }); try { const p = await B.listen('lan', '127.0.0.1', A.port); assert.ok(p > A.port && p <= A.port + 20); } finally { A.S.close(); B.close(); }
 });
 
-test('địa chỉ cho Pad: dây trước, Wi-Fi sau, bỏ mạng ảo và địa chỉ tự cấp', () => {
+test('địa chỉ cho Pad: Wi-Fi trước, dây sau, bỏ mạng ảo và địa chỉ tự cấp', () => {
   const q = (address, internal = false) => [{ address, family: 'IPv4', internal }], L = addresses({ 'Wi-Fi': q('192.168.1.7'), 'vEthernet (WSL)': q('172.20.0.1'), Loopback: q('127.0.0.1', true), 'Ethernet 3': q('192.168.42.10'), 'Ethernet 2': q('169.254.3.3'), 'VirtualBox Host-Only': q('192.168.56.1') });
-  assert.deepEqual(L, [{ ip: '192.168.42.10', ten: 'Dây USB / mạng dây' }, { ip: '192.168.1.7', ten: 'Wi-Fi' }]);
+  assert.deepEqual(L, [{ ip: '192.168.1.7', ten: 'Wi-Fi' }, { ip: '192.168.42.10', ten: 'Dây USB / mạng dây' }]);
 });

@@ -86,7 +86,7 @@ function panel() {
   else if (!C.lan) h += '<div class="cpr"><span>Pad nhận số liệu từ laptop rồi tự vẽ cảnh 3D.</span><button class="btn sm pri" data-a="lan">Bật</button></div>';
   else {
     const P = C.dev.filter((d) => !d.tv), ips = C.lan.ips; if (C.sel >= ips.length) C.sel = 0;
-    h += `<ol class="cpl"><li>Nối Pad với laptop: cắm dây USB rồi bật «Chia sẻ kết nối qua USB» trên Pad, hoặc cho hai máy vào chung một Wi-Fi.</li><li>Quét mã bằng camera của Pad, hoặc gõ địa chỉ vào Chrome.</li><li>Lần đầu Windows hỏi quyền mạng: tích cả hai ô rồi bấm «Cho phép».</li></ol>`;
+    h += `<ol class="cpl"><li>Cho Pad và laptop vào chung một Wi-Fi (không cần Internet). Máy nào có mục «Chia sẻ kết nối qua USB» thì cắm dây cũng được.</li><li>Quét mã bằng camera của Pad, hoặc gõ địa chỉ vào Chrome.</li><li>Lần đầu Windows hỏi quyền mạng: tích cả hai ô rồi bấm «Cho phép».</li></ol>`;
     if (!ips.length) h += '<div class="note bad">Laptop chưa nối mạng nào với Pad. Làm bước 1 trước, địa chỉ sẽ tự hiện.</div>';
     else h += `<div class="cpq"><div class="qr">${qrSvg(urlOf(ips[C.sel].ip))}</div><div>${ips.map((q, i) => `<button class="cpa ${i === C.sel ? 'on' : ''}" data-a="ip" data-i="${i}"><span class="muted">${q.ten}</span><b class="mono">${urlOf(q.ip).slice(7)}</b></button>`).join('')}${ips.length > 1 ? '<div class="muted">Địa chỉ này không vào được thì thử địa chỉ kia.</div>' : ''}</div></div>`;
     h += P.map((d) => `<div class="cpr"><span>Pad${P.length > 1 ? ' ' + d.no : ''} đang xem</span><span class="muted">${d.fps === null ? 'đang nối…' : d.fps + ' hình/giây · ' + d.w + ' × ' + d.h}</span></div>`).join('') + '<div class="cpr"><span class="muted">Tắt thì Pad ngừng nhận hình.</span><button class="btn sm" data-a="lanoff">Tắt</button></div>';

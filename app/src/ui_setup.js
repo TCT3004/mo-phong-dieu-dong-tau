@@ -22,7 +22,7 @@ import { openShipDraw } from './ui_shipdraw.js';
 import { fleetCard, initFleetCard, refreshFleetCard } from './ui_fleet.js';
 import { initDepthUI, depthCard, initDepthCard, pointCard, initPointCard, susCard, initSusCard, susJump, drawDepthPts, depthClick, depthRightClick, dmState, clearSel } from './ui_depth.js';
 import { MOOR_HINT, shipAt, anchorAtPt, dragAnchor, deleteAnchor, placeNew, dragShip, dropShip, deleteShip, mooredCard, initMooredCard, mooredEdit, drawMoored, fleetForFile, fleetFromFile } from './ui_moored.js';
-import { ALG as DM_ALG, WATER_ONLY_FROM, TINT_FROM } from './chartread/version.js';
+import { ALG as DM_ALG, WATER_ONLY_FROM, TINT_FROM, LAND_FROM } from './chartread/version.js';
 import { TR_KINDS, DENSITY, DENSITY_NAMES } from './traffic.js';
 
 const fld = (k, label, unit, val, attr) => `<div class="fld"><label for="f_${k}">${label}</label><div class="in"><input id="f_${k}" data-k="${k}" value="${esc(val)}" ${attr || ''}>${unit ? `<span class="u">${unit}</span>` : ''}</div></div>`;
@@ -565,18 +565,24 @@ export function initSet() {
   $('#wipe').onclick = async () => { if (await uiConfirm('Xóa hết thông số tàu, kịch bản, kho hải đồ và bài đã ghi?', { ok: 'Xóa hết', danger: true })) { try { localStorage.clear(); indexedDB.deleteDatabase('mophongtau'); indexedDB.deleteDatabase('mp_charts'); } catch (e) { /* */ } location.reload(); } };
   CS.catalog.usage().then((u) => { const el = $('#dataUse'); if (el) el.textContent = CS.catalog.records.filter((r) => r.ready).length + ' tờ · ' + (u ? (u / 1048576).toFixed(0) + ' MB trên đĩa' : '—'); });
 }
+// tờ gần vị trí xuất phát (rồi tờ chi tiết hơn) làm trước
+function nearFirst(L) {
+  const s = A.W && A.W.start, m = s ? CS.frame.worldToMerc(s.x, s.y) : null; if (!m) return [...L];
+  const d = (r) => { const b = r.bboxMerc; return b ? Math.hypot(Math.max(b[0] - m[0], 0, m[0] - b[2]), Math.max(b[1] - m[1], 0, m[1] - b[3])) : 1e12; };
+  return [...L].sort((a, b) => d(a) - d(b) || (a.mppMerc || 0) - (b.mppMerc || 0));
+}
 // mở kho hải đồ; lần đầu sau khi nâng cấp: chuyển file hải đồ và đối tượng của bản v0.1 sang kho mới
 export async function initCharts() {
   await CS.catalog.init(); drawLib(); drawStatus();
   // tờ KAP nạp từ bản trước chưa đọc độ sâu: đọc nền lần lượt (mỗi tờ một lần; tờ đang dở lúc tắt app thì đọc lại)
   // tờ đã đọc bằng thuật toán cũ: đọc lại cả tờ bằng cách đọc mới, giữ số đo sâu / độ cao người dùng sửa, thêm, xóa;
   // tờ đang dựng dở lúc tắt app thì dựng lại từ ảnh, giữ số đo nếu đã có
-  setTimeout(async () => { for (const r of CS.catalog.records) { if (r.kind !== 'kap' || !r.ready) continue;
+  setTimeout(async () => { for (const r of nearFirst(CS.catalog.records)) { if (r.kind !== 'kap' || !r.ready) continue;
     const alg = (r.dm && r.dm.alg) || 1, keep = async () => { const l = await CS.catalog.getDLite(r.id).catch(() => null); return l && l.snd ? { snd: l.snd, hts: l.hts || [] } : {}; };
     // đọc lại cả tờ (thuật toán đọc mới), giữ số đo sâu / độ cao người dùng sửa, thêm, xóa
     const keepUser = async () => { const l = await CS.catalog.getDLite(r.id).catch(() => null); return l && l.snd ? { userSnd: l.snd.filter((s) => s.user || s.del), userHts: (l.hts || []).filter((h) => h.user) } : {}; };
     if (!r.dm || r.dm.st === 'run') CS.catalog.readDepth(r, r.dm ? await keep() : {}).catch(() => {});
-    else if (r.dm.st === 'ok' && alg < DM_ALG) CS.catalog.readDepth(r, alg >= WATER_ONLY_FROM ? { water: true } : alg >= TINT_FROM ? { tint: true } : await keepUser()).catch(() => {}); } }, 4000);
+    else if (r.dm.st === 'ok' && alg < DM_ALG) CS.catalog.readDepth(r, alg >= WATER_ONLY_FROM ? { water: true } : alg >= TINT_FROM ? { tint: true } : alg >= LAND_FROM ? await keep() : await keepUser()).catch(() => {}); } }, 4000);
   const keys = await DB.keys('charts');
   if (keys && keys.length) {
     const files = []; for (const k of keys) { const f = await DB.get('charts', k); if (f) files.push(f instanceof File ? f : new File([f], String(k))); }

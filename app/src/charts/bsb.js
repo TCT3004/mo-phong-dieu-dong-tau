@@ -1,5 +1,6 @@
 // Đọc hải đồ BSB/KAP: header đầy đủ (REF, PLY, DTM, datum, phép chiếu, 3 bảng màu ngày/hoàng hôn/đêm) và giải mã ảnh chỉ số màu.
 // Module thuần: dùng được trong worker và trong Node (kiểm thử).
+import { dropSpecks, mainColors, solid3 } from '../chartread/img.js';
 export const CELL = 4; // số pixel hải đồ cho một ô lưới phân lớp độ sâu
 // lớp: 0 đất, 1 bãi cạn hở, 2 nông (xanh đậm), 3 nông vừa (xanh nhạt), 4 sâu (trắng), 255 chưa rõ
 
@@ -78,7 +79,7 @@ export function classLut(pal) {
   for (let i = 0; i < 256; i++) {
     const r = pal[i * 3], g = pal[i * 3 + 1], b = pal[i * 3 + 2];
     if (Math.min(r, g, b) >= 235) lut[i] = 4;
-    else if (r > 200 && g > 180 && b < 175) lut[i] = 0;
+    else if (r > 200 && g > 180 && b < 175 && g > b + 15) lut[i] = 0;
     else if (g > r + 15 && g > b + 10) lut[i] = 1;
     else if (b >= 215 && g >= 215 && r >= 185) lut[i] = 3;
     else if (b >= 190 && g >= 190 && r < 185) lut[i] = 2;
@@ -108,13 +109,18 @@ export function fillUnknown(grid, gw) { for (let i = 0; i < grid.length; i++) if
 // lưới phân lớp độ sâu: mỗi ô CELL×CELL pixel → lớp chiếm ưu thế (đất / bãi cạn ưu tiên khi chiếm ≥ 1/3)
 export function buildGrid(idx, W, H, pal, cell = CELL) {
   const lut = classLut(pal), gw = Math.ceil(W / cell), gh = Math.ceil(H / cell), grid = new Uint8Array(gw * gh), cnt = new Uint32Array(5);
+  const dry = lut.map((c) => (c < 2 ? 1 : 0)), land = new Uint8Array(gw * gh), solid = new Uint8Array(gw * gh), dark = new Uint8Array(gw * gh), main = new Uint8Array(gw * gh);
+  const isDark = lut.map((c, i) => (pal[i * 3] + pal[i * 3 + 1] + pal[i * 3 + 2] < 390 ? 1 : 0)), isMain = mainColors(idx, { pal, cls: lut.map((c) => (c === 0 ? 3 : c === 1 ? 2 : 0)) });
   for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
     cnt.fill(0); const y1 = Math.min(H, (gy + 1) * cell), x1 = Math.min(W, (gx + 1) * cell);
-    for (let y = gy * cell; y < y1; y++) { const o = y * W; for (let x = gx * cell; x < x1; x++) { const c = lut[idx[o + x]]; if (c < 5) cnt[c]++; } }
+    for (let y = gy * cell; y < y1; y++) { const o = y * W; for (let x = gx * cell; x < x1; x++) { const i = idx[o + x], c = lut[i]; if (c < 5) cnt[c]++; if (isDark[i]) dark[gy * gw + gx] = 1; if (isMain[i]) main[gy * gw + gx] = 1; } }
     const tot = cnt[0] + cnt[1] + cnt[2] + cnt[3] + cnt[4]; let best = 255;
     if (tot) { if ((cnt[0] + cnt[1]) * 3 > tot) best = cnt[0] >= cnt[1] ? 0 : 1; else { best = 4; let bc = cnt[4]; for (let k = 2; k <= 3; k++) if (cnt[k] > bc) { bc = cnt[k]; best = k; } } }
     grid[gy * gw + gx] = best;
+    if (best < 2) { land[gy * gw + gx] = 1; for (let y = gy * cell; y < y1 && !solid[gy * gw + gx]; y++) for (let x = gx * cell; x < x1; x++) if (solid3(idx, W, H, x, y, dry)) { solid[gy * gw + gx] = 1; break; } }
   }
-  for (let i = 0; i < grid.length; i++) if (grid[i] === 255) grid[i] = i % gw ? grid[i - 1] : (i >= gw ? grid[i - gw] : 255);
+  // ô «đất» chỉ do viền chữ số / nét in / vết ố: lấy theo xung quanh
+  const was = land.slice(); if (dropSpecks(land, solid, gw, gh, dark, 12, main)) for (let i = 0; i < grid.length; i++) if (was[i] && !land[i]) grid[i] = 255;
+  fillUnknown(grid, gw);
   return { grid, gw, gh, cell };
 }

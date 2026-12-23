@@ -2,6 +2,16 @@
 // Lưới được nạp từ kho theo vùng quanh tàu (ensure) và giải phóng khi ở xa.
 import { bboxIntersects, inside } from '../geo/poly.js';
 
+// tờ đã đọc độ sâu: đất / bãi / nước lấy theo mô hình (đã bỏ đất giả từ chữ số, hoa la bàn…), lưới màu chỉ còn dùng cho nông / sâu
+export function mergeLand(e, dm) {
+  if (dm.gw !== e.gw || dm.gh !== e.gh || dm.cell !== e.cell) return; const g = e.grid = e.grid.slice(), c = dm.cl;
+  for (let i = 0; i < g.length; i++) { const k = c[i]; if (k === 3) g[i] = 0; else if (k === 2) g[i] = 1; else if (k === 1 && g[i] < 2) g[i] = 4; }
+}
+// tờ dựng bằng bản cũ (alg < 7) trong lúc chờ dựng lại: chỗ mô hình cho là đất / bãi mà màu hải đồ là nước (hoa la bàn, chữ in màu) thì lấy độ sâu ô bên cạnh
+export function patchOld(e, dm) {
+  if (dm.gw !== e.gw || dm.gh !== e.gh || dm.cell !== e.cell) return; const g = e.grid, c = dm.cl, z = dm.z, W = e.gw;
+  for (let y = 0; y < e.gh; y++) { let w = -100; for (let x = 0, i = y * W; x < W; x++, i++) { if (c[i] === 1) { if (z[i] < 0) w = z[i]; } else if (c[i] > 1 && g[i] >= 2 && g[i] !== 255) z[i] = w; } }
+}
 export class DepthProvider {
   constructor(catalog) { this.cat = catalog; this.loaded = new Map(); this.order = []; this.loading = new Map(); this.gen = 0; this.log = []; }
   // nạp lưới của các tờ giao với hộp bao Mercator [x0,y0,x1,y1]
@@ -18,7 +28,7 @@ export class DepthProvider {
       this.loading.delete(r.id);
       if (g) {
         const e = { rec: r, ver: r.ver, xf: r.xf, grid: g.d, gw: g.gw, gh: g.gh, cell: g.cell };
-        if (dm && dm.z) { e.z = dm.z; e.zgw = dm.gw; e.zgh = dm.gh; e.zcell = dm.cell; e.hc = dm.hc; }
+        if (dm && dm.z) { e.z = dm.z; e.zgw = dm.gw; e.zgh = dm.gh; e.zcell = dm.cell; e.hc = dm.hc; if (dm.cl) (r.dm && r.dm.alg >= 7 ? mergeLand : patchOld)(e, dm); }
         this.loaded.set(r.id, e); this.sort(); this.gen++; this.log.push([this.gen, r.bboxMerc]); if (this.log.length > 200) this.log.shift();
       } }).catch(() => this.loading.delete(r.id)));
     return this.loading.get(r.id);

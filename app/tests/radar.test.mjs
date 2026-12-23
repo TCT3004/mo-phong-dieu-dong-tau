@@ -61,3 +61,9 @@ test('bãi cạn: nước ròng thì lộ, triều lên ngập thì không còn 
 test('đổi thang: quét nhanh, có đủ hình trong vòng nửa giây', () => {
   const rnd = Math.random; Math.random = () => 0.9; try { const r = new Radar({ getContext: () => ({}) }), W = { classAt: () => 3, segs: [], objs: { lights: [], ships: [] } }, T = [at(95, 2), at(275, 2)]; for (let i = 0; i < 200; i++) r.step(1 / 60, W, S, 0, 0, T); r.setRange(4); for (let i = 0; i < 30; i++) r.step(1 / 60, W, S, 0, 0, T); const R = rays(r); for (const b of [95, 275]) assert.ok(R.some((a) => off(a, b) < 2), 'thiếu ' + b); } finally { Math.random = rnd; }
 });
+
+test('ít nhiễu: trời quang thì ngoài vùng sát tàu không có chấm nào, mưa to cũng chỉ lấm tấm và mờ', () => {
+  const run = (ri, wave, rain) => { const r = new Radar({ getContext: () => ({}) }); r.ri = ri; const W = { radarAt: () => ({ c: 4, z: -30 }), segs: [], objs: { lights: [], ships: [] } }; r.fast = 0; for (let i = 0; i < 12; i++) r.step(0.25, W, S, wave, rain, [], { hA: 15, tide: 0 }); const dr = RANGES[ri] * NM / NR; let near = 0, far = 0, mx = 0; for (let b = 0; b < NB; b++) for (let j = 0; j < NR; j++) { const v = r.buf[b * NR + j]; if (!v) continue; mx = Math.max(mx, v); if ((j - 0.5) * dr < 420) near++; else far++; } return { near, far, mx, p: far / NB / NR }; };
+  for (let ri = 0; ri < RANGES.length; ri++) { const q = run(ri, 2.5, 0); assert.equal(q.far, 0, RANGES[ri] + ' Hl: ' + q.far + ' chấm lạ'); assert.ok(q.near < 0.02 * NB * NR, 'nhiễu sóng sát tàu ' + q.near); }
+  for (const ri of [3, 5, 7]) { const q = run(ri, 1, 1); assert.ok(q.p < 0.015, RANGES[ri] + ' Hl, mưa to: ' + (q.p * 100).toFixed(1) + '%'); assert.ok(q.p > 0.0003, 'mưa vẫn thấy tí'); assert.ok(q.mx < 110, 'mờ hơn mục tiêu'); }
+});

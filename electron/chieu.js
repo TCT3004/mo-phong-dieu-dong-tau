@@ -3,10 +3,10 @@
 const http = require('http'), os = require('os'), crypto = require('crypto');
 
 const VIRT = /vethernet|virtualbox|vmware|loopback|wsl|hyper-v|tailscale|zerotier|docker|bluetooth/i;
-// địa chỉ laptop trong mạng nội bộ: [{ ip, ten: 'Wi-Fi' | 'Dây USB / mạng dây' }], dây trước
+// địa chỉ laptop trong mạng nội bộ: [{ ip, ten: 'Wi-Fi' | 'Dây USB / mạng dây' }], Wi-Fi trước
 function addresses(ifs = os.networkInterfaces()) {
   const out = []; for (const [name, list] of Object.entries(ifs)) for (const q of list || []) { if (q.internal || (q.family !== 'IPv4' && q.family !== 4) || VIRT.test(name) || q.address.startsWith('169.254.')) continue; out.push({ ip: q.address, ten: /wi-?fi|wlan|wireless|wlp/i.test(name) ? 'Wi-Fi' : 'Dây USB / mạng dây' }); }
-  return out.sort((a, b) => (a.ten === 'Wi-Fi') - (b.ten === 'Wi-Fi'));
+  return out.sort((a, b) => (b.ten === 'Wi-Fi') - (a.ten === 'Wi-Fi'));
 }
 
 class CastServer {

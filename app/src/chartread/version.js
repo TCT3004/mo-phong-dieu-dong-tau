@@ -6,7 +6,10 @@
 //    đỉnh hòn đặt đúng chấm — tờ cũ đọc lại độ cao (giữ số đo sâu và chỗ người dùng sửa) rồi dựng lại cả tờ
 // 6: đọc lại số đo sâu — chữ số lẻ nhỏ gần ngang hàng (trước đọc 3₇ thành 37), số dính nhau, số 1 phông lạ, tờ quét nhạt (ngưỡng mực theo tờ),
 //    bỏ đoạn kinh tuyến / đường kẻ mảnh đọc nhầm thành «1»; ký hiệu đá; hòn vách đứng — tờ cũ đọc lại cả tờ, giữ chỗ người dùng sửa / thêm / xóa
-export const ALG = 6;
-export const WATER_ONLY_FROM = 6; // tờ có alg từ số này tới ALG − 1: chỉ dựng lại mặt nước (không cần ảnh)
-export const TINT_FROM = 6;       // tờ có alg từ số này tới WATER_ONLY_FROM − 1: lấy thêm từ ảnh (màu nước, đường đẳng sâu) rồi dựng lại mặt nước
-// tờ có alg nhỏ hơn TINT_FROM: đọc lại cả tờ từ ảnh (giữ số đo sâu / độ cao người dùng sửa, thêm, xóa) rồi dựng lại cả tờ
+// 7: bỏ đất / bãi giả — màu hồng tím của hoa la bàn, đường cáp, phân luồng; điểm ảnh ngả vàng ở viền chữ số; vết ố giấy —
+//    tờ có alg 6 dựng lại từ ảnh, giữ nguyên số đo sâu / độ cao đã đọc và đã sửa
+export const ALG = 7;
+export const WATER_ONLY_FROM = 7; // tờ có alg từ số này tới ALG − 1: chỉ dựng lại mặt nước (không cần ảnh)
+export const TINT_FROM = 7;       // tờ có alg từ số này tới WATER_ONLY_FROM − 1: lấy thêm từ ảnh (màu nước, đường đẳng sâu) rồi dựng lại mặt nước
+export const LAND_FROM = 6;       // tờ có alg từ số này tới TINT_FROM − 1: dựng lại cả tờ từ ảnh bằng số đã có (không đọc lại số)
+// tờ có alg nhỏ hơn LAND_FROM: đọc lại cả tờ từ ảnh (giữ số đo sâu / độ cao người dùng sửa, thêm, xóa) rồi dựng lại cả tờ

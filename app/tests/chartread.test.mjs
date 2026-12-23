@@ -8,6 +8,8 @@ import { halfMasks, landElevation } from '../src/chartread/terrain.js';
 import { rasterTin, composeGrid, tintBands, cellClasses, cellTints } from '../src/chartread/surface.js';
 import { buildDepthModel } from '../src/chartread/model.js';
 import { isoLines, isoValues } from '../src/chartread/isobath.js';
+import { buildGrid } from '../src/charts/bsb.js';
+import { mergeLand, patchOld } from '../src/depth/provider.js';
 
 // bảng màu: 0 trắng (nước sâu), 1 đen (chữ), 2 vàng (đất), 3 cam (đường bình độ), 4 xanh lơ (nước nông), 5 xanh lá (bãi)
 const PAL = new Uint8Array(768); [[255, 255, 255], [0, 0, 0], [255, 255, 168], [250, 176, 46], [200, 255, 255], [200, 255, 184]].forEach((c, i) => PAL.set(c, i * 3));
@@ -172,4 +174,27 @@ test('đường đẳng sâu: dò nét xám cong trong nước, bỏ đường t
   // số đo hai bên không tách được (mọi số 6–9) → đường không có giá trị, không góp điểm
   const r2 = isoValues(iso, snd.map((s) => ({ ...s, v: 6 + (s.x % 3) })), gw, gh, cell, null, 1);
   assert.equal(r2.pts.length, 0, 'không tách được thì bỏ');
+});
+
+test('đất giả: hoa la bàn / đường cáp in hồng tím, điểm ngả vàng ở viền chữ, vết ố giấy không thành đất; hòn tí hon có nét viền thì giữ', async () => {
+  const pal = PAL.slice(); [[248, 158, 192], [251, 179, 180], [226, 120, 160], [235, 222, 150], [253, 214, 235]].forEach((c, i) => pal.set(c, (6 + i) * 3)); // 6, 7, 8 nét in hồng, 9 vàng nhạt (viền chữ, vết ố), 10 hồng rất nhạt
+  const W = 900, H = 700, img = new Uint8Array(W * H), at = (x, y, c) => { img[y * W + x] = c; };
+  for (let a = 0; a < 360; a += 3) for (let r = 150; r < 175; r++) for (let q = 0; q < 3; q++) at(Math.round(250 + r * Math.cos(a / 57.3)) + q, Math.round(250 + r * Math.sin(a / 57.3)), 6 + (q + r) % 3); // hoa la bàn
+  for (let x = 20; x < 880; x++) if (x % 40 < 25) for (let q = 0; q < 3; q++) at(x, 480 + q, q === 1 ? 8 : 6); // đường đứt
+  for (const [x, y, t] of [[500, 60, '18'], [640, 60, '26'], [780, 200, '24'], [500, 300, '19']]) sounding(img, W, x, y, t, false);
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) if (!img[y * W + x] && img[y * W + x - 1] === 1 && (y & 1)) at(x, y, 9); // viền chữ số lẫn màu
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) at(700 + x, 400 + y, 9); // vết ố
+  const hon = (cx, cy, r) => { for (let y = -r - 3; y <= r + 3; y++) for (let x = -r - 3; x <= r + 3; x++) { const d = Math.hypot(x, y); if (d <= r) at(cx + x, cy + y, 2); else if (d <= r + 2.6) at(cx + x, cy + y, 1); } }; hon(800, 600, 1); hon(600, 600, 2); hon(400, 600, 12);
+  for (let y = 560; y < 690; y++) for (let x = 20; x < 200; x++) at(x, y, x < 23 || x > 196 || y < 563 || y > 686 ? 1 : 2); for (let x = 60; x < 150; x++) for (let q = 0; q < 4; q++) at(x, 620 + q, q === 0 || q === 3 ? 10 : 8); // chữ hồng trên đất liền
+  const P = paletteInfo(pal), M = halfMasks(img, W, H, P, 1), cl = (x, y) => M.cls2[(y >> 1) * M.W2 + (x >> 1)];
+  const { n, st } = label(Uint8Array.from(M.cls2, (c) => (c > 1 ? 1 : 0)), M.W2, M.H2, true), box = []; for (let c = 1; c < n; c++) box.push([st[c * 5], st[c * 5 + 1]]);
+  assert.equal(n - 1, 4, 'chỉ còn 3 hòn + đất liền, đang có ' + JSON.stringify(box)); assert.equal(cl(800, 600), 3, 'hòn tí hon'); assert.equal(cl(600, 600), 3); assert.equal(cl(400, 600), 3); assert.equal(cl(100, 621), 3, 'chữ hồng trên đất liền vẫn là đất'); assert.equal(cl(100, 622), 3);
+  const g = buildGrid(img, W, H, pal), one = (x, y) => g.grid[(y >> 2) * g.gw + (x >> 2)]; assert.equal(one(400, 600), 0); let bad = 0; for (let y = 0; y < 540; y += 4) for (let x = 0; x < W; x += 4) if (one(x, y) < 2) bad++; assert.equal(bad, 0, 'lưới màu còn ' + bad + ' ô đất giả');
+  const m = await buildDepthModel(img, W, H, pal, { du: 250, mpp: 5 }); let up = 0; for (let gy = 0; gy < 135; gy++) for (let gx = 0; gx < m.gw; gx++) if (m.z[gy * m.gw + gx] >= 0) up++; assert.equal(up, 0, 'vùng hoa la bàn và số đo sâu còn ' + up + ' ô nhô khỏi mặt nước');
+});
+
+test('lưới nông / sâu theo mô hình đã đọc; mô hình bản cũ thì vá tạm chỗ màu hải đồ là nước', () => {
+  const e = () => ({ gw: 4, gh: 1, cell: 4, grid: Uint8Array.from([4, 0, 4, 3]) }), dm = () => ({ gw: 4, gh: 1, cell: 4, cl: Uint8Array.from([1, 1, 3, 2]), z: Int16Array.from([-300, -280, 30, 5]) });
+  const a = e(), src = a.grid; mergeLand(a, dm()); assert.deepEqual([...a.grid], [4, 4, 0, 1]); assert.deepEqual([...src], [4, 0, 4, 3], 'không sửa lưới gốc');
+  const b = e(), d = dm(); patchOld(b, d); assert.deepEqual([...d.z], [-300, -280, -280, -280]);
 });
