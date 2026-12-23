@@ -118,10 +118,12 @@ export function buildCornerSolid(acc, R) {
 // lát cắt khối (tam giác T) bằng các mặt x = const → [{ x, rings: [[[y, z]…]…] }] như lát cắt của cách dựng giao hình chiếu
 // (cho lan can nóc, hình chiếu tự sinh, điểm nắm cũ)
 export function sliceTris(T, xs) {
-  const out = [];
+  // quét theo x: chỉ xét các tam giác đang vắt qua x (khối nhiều góc có hàng nghìn tam giác)
+  const out = [], Q = T.map((t) => ({ t, a: Math.min(t[0][0], t[1][0], t[2][0]), b: Math.max(t[0][0], t[1][0], t[2][0]) })).sort((p, q) => p.a - q.a); let act = [], qi = 0, last = -Infinity;
   for (const x of xs) {
-    const seg = [];
-    for (const t of T) {
+    if (x < last) { act = []; qi = 0; } last = x; const seg = [];
+    while (qi < Q.length && Q[qi].a < x) act.push(Q[qi++]); let w = 0; for (const q of act) if (q.b >= x) act[w++] = q; act.length = w;
+    for (const { t } of act) {
       const pts = []; for (let k = 0; k < 3; k++) { const a = t[k], b = t[(k + 1) % 3]; if ((a[0] < x) !== (b[0] < x)) { const f = (x - a[0]) / (b[0] - a[0]); pts.push([a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]); } }
       if (pts.length === 2) seg.push(pts);
     }

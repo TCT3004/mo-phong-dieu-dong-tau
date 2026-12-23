@@ -70,6 +70,11 @@ function soloPart(ctx, u, R, o = {}) {
   p.c3 = toC3(R, ctx.ship, { sym: !!((c3Part(u) || {}).c3 ? c3Part(u).c3.sym : u.sol.sym) && isSym(R), curve: !!c0.curve, fillet: c0.fillet || 0, sharp: (o.sharp || c0.sharp || []).slice() });
   drawParts(ctx, [p], R); ctx.model.parts.push(p); return p.id;
 }
+// khối mới từ đường bao đáy (điểm bấm trên 3D) + chiều cao: đáy theo từng điểm, nóc bằng phẳng
+export function blockFrom(ctx, base, h = 2.4, type = ['khac', 'hop']) {
+  const z1 = Math.max(...base.map((p) => p[2])) + h, R = [base.map((p) => p.slice()), base.map((p) => [p[0], p[1], z1])], v = ctx.model.views.find((q) => q.kind === 'side' && ctx.cal(q).ok); if (!v || base.length < 3) return null;
+  const p = { id: ctx.uid('p'), view: v.id, type: type.slice(), pts: [], kind: 'poly', note: '', num: {}, solo: true, c3: toC3(R, ctx.ship, { sym: isSym(R), curve: false, fillet: 0, sharp: [] }) }; drawParts(ctx, [p], R); ctx.model.parts.push(p); return p.id;
+}
 // chép các đơn vị, dời d; trả { ids: id mới, bad: đơn vị không chép được }
 export function copyUnits(ctx, units, d = [0, 0, 0]) {
   const ids = [], bad = [];

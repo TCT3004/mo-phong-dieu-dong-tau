@@ -8,11 +8,11 @@ import { openPdf } from './pdfload.js';
 import { resolve, childrenAt, partLabel, isPointType, COLOR_PRESETS, shipColors } from './shipdraw/parts.js';
 import { calibrate, measure, VIEW_KINDS, REFS, REF_NAMES } from './shipdraw/calib.js';
 import { traceWand, traceBox } from './shipdraw/trace.js';
-import { buildModel, atH, atV, partShape } from './shipdraw/model.js';
+import { buildModel, atH, atV, partShape, fitItems, hullOnly, hullSectionAt, MARK_DEF } from './shipdraw/model.js';
 import { modelGroup, skyEnv, applyAO } from './shipdraw/mesh3.js';
 import { FIT_KINDS, fitDefaults, mirrorFit } from './shipdraw/fittings.js';
 import { shipTools } from './ui_shiptools.js';
-import { moveUnits, rotateUnits, snapshot, restore, unitsBB, clusterOf, pruneClusters, embedLib } from './shipdraw/cluster.js';
+import { moveUnits, rotateUnits, blockFrom, unitsBB, clusterOf, pruneClusters, embedLib } from './shipdraw/cluster.js';
 import { makeTemplate, TEMPLATE_SHIP } from './shipdraw/template.js';
 import { fleetSaveForm } from './ui_fleet.js';
 import { putImg, getImg } from './shipdraw/store.js';
@@ -88,9 +88,10 @@ export async function openShipDraw() {
     <div class="mright">
       <section class="wst"><b>Chi tiết đang chọn</b><div id="sdSel" style="margin-top:5px"></div></section>
       <section class="wst"><b>Các chi tiết</b><div id="sdParts" style="margin-top:5px;max-height:170px;overflow:auto"></div></section>
-      <section class="wst"><b>Xem 3D</b> <span class="muted" id="sd3dTip">(kéo để xoay, bấm khối để chọn)</span><div id="sd3dHome"><div id="sd3dWrap" style="position:relative;margin-top:5px"><div class="seg" id="sd3dBar" style="position:absolute;left:6px;top:6px;z-index:2"></div><canvas id="sd3d" style="width:100%;height:210px;display:block;border-radius:6px;background:#0b1116;touch-action:none" tabindex="0"></canvas></div></div><div class="muted" id="sd3dInfo" style="margin-top:4px"></div>
+      <section class="wst"><b>Xem 3D</b> <span class="muted" id="sd3dTip">(kéo để xoay, bấm khối để chọn)</span><div id="sd3dHome"><div id="sd3dWrap" style="position:relative;margin-top:5px"><div class="seg" id="sd3dBar" style="position:absolute;left:6px;top:6px;z-index:2"></div><div id="sdDw" style="display:none;position:absolute;right:6px;top:6px;z-index:2;gap:8px;align-items:center;background:rgba(19,32,42,.88);border:1px solid #33444F;border-radius:6px;padding:3px 9px"><label style="display:flex;gap:5px;align-items:center;white-space:nowrap"><input type="checkbox" id="sdDwOn"> Bản vẽ mờ</label><input type="range" id="sdDwA" min="10" max="100" step="5" aria-label="Độ đậm bản vẽ" style="width:90px"></div><canvas id="sd3d" style="width:100%;height:210px;display:block;border-radius:6px;background:#0b1116;touch-action:none" tabindex="0"></canvas></div></div><div class="muted" id="sd3dInfo" style="margin-top:4px"></div>
         <div class="flex" style="gap:10px;margin-top:6px;align-items:center;flex-wrap:wrap"><label style="display:flex;gap:4px;align-items:center;white-space:nowrap"><input type="checkbox" id="sdRails" ${st.model.opts.rails !== false ? 'checked' : ''}> Lan can mép boong</label><label style="display:flex;gap:4px;align-items:center;white-space:nowrap"><input type="checkbox" id="sdRoofRails" ${st.model.opts.roofRails !== false ? 'checked' : ''}> Lan can nóc tầng</label></div>
         <details id="sdColBox" style="margin-top:6px"><summary>Màu tàu, số hiệu mạn</summary><div id="sdCols" style="margin-top:5px"></div></details>
+        <details id="sdMarkBox" style="margin-top:6px"><summary>Tên tàu, vạch sơn trên vỏ</summary><div id="sdMarks" style="margin-top:5px"></div></details>
         <label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="sdWind" checked> Cập nhật diện tích hứng gió (tab 1) theo mô hình</label><div class="muted" id="sdMsg" style="margin-top:4px"></div></section>
     </div></div></div>`;
   { const old = $('#sdThumb'); if (old) old.remove(); const t = document.createElement('div'); t.id = 'sdThumb'; t.style.cssText = 'display:none;position:fixed;z-index:9000;width:280px;box-sizing:border-box;background:#13202a;border:1px solid #33444F;border-radius:8px;padding:7px;box-shadow:0 6px 24px #0008;pointer-events:none;font-size:12.5px;color:#E6EDF2'; document.body.appendChild(t); }
@@ -99,15 +100,29 @@ export async function openShipDraw() {
   for (const v of st.model.views) loadImg(v);
 }
 function close() { TL.close(); { const t = $('#sdThumb'); if (t) t.style.display = 'none'; } const d = $('#sdlg'); if (d) d.style.display = 'none'; if (st && st.p3) { st.p3.r.dispose(); st.p3.r.forceContextLoss(); st.p3 = null; } document.removeEventListener('keydown', onKey); }
-function refreshAll() { drawLib(); drawCols(); drawBar3(); drawMode(); drawViews(); drawRefs(); drawGuides(); drawParts(); drawSel(); paint(); $('#sdName').textContent = st.model.name + (st.model.template ? ' — mẫu chung chung' : ''); }
+function refreshAll() { drawLib(); drawCols(); drawMarks(); drawBar3(); drawMode(); drawViews(); drawRefs(); drawGuides(); drawParts(); drawSel(); paint(); $('#sdName').textContent = st.model.name + (st.model.template ? ' — mẫu chung chung' : ''); }
 // ---------- thư viện chi tiết, màu tàu ----------
 // thư viện theo nhóm (Cột, radar… · Vũ khí…)
 const drawLib = () => TL.drawLib();
 function startPlace(k) {
-  st.place = k || null; drawLib();
+  st.place = k || null; if (st.path) { st.path = null; pathPreview(); } drawLib();
   st.place2 = null;
-  if (k) { if (st.mode !== 'big3d') setMode('big3d'); const K = FIT_KINDS[k]; $('#sdHint').textContent = (K.two ? 'Bấm điểm đầu rồi bấm điểm cuối trên 3D để căng «' + K.name + '»' : 'Bấm lên tàu ở khung 3D để đặt «' + K.name + '»' + (K.side ? ' (bấm lên mạn tàu)' : K.under ? ' (bấm lên phần vỏ dưới nước)' : '')) + '. Giữ Shift để đặt nhiều cái liền, Esc để thôi.' + (K.tip ? ' ' + K.tip + '.' : ''); }
+  if (k) { if (st.mode !== 'big3d') setMode('big3d'); const K = FIT_KINDS[k]; $('#sdHint').textContent = (K.path ? 'Bấm lần lượt các điểm trên 3D để vẽ «' + K.name + '», Enter hoặc bấm đúp để xong (Shift: thẳng dọc / ngang tàu, Backspace: bỏ điểm vừa bấm)' : K.two ? 'Bấm điểm đầu rồi bấm điểm cuối trên 3D để căng «' + K.name + '»' : 'Bấm lên tàu ở khung 3D để đặt «' + K.name + '»' + (K.side ? ' (bấm lên mạn tàu)' : K.under ? ' (bấm lên phần vỏ dưới nước)' : '')) + '. Giữ Shift để đặt nhiều cái liền, Esc để thôi.' + (K.tip ? ' ' + K.tip + '.' : ''); }
   else if (st.mode === 'big3d') $('#sdHint').textContent = HINT3;
+}
+// ---------- tên tàu, vạch sơn trên vỏ (opts.marks) ----------
+const MARK_NAME = { mui: 'Chữ hai bên mũi', man: 'Chữ hai bên mạn', lai: 'Chữ ở vách lái', doc: 'Vạch dọc vỏ', cheo: 'Vạch chéo' };
+const MARK_FLD = { mui: [['h', 'Cao chữ', 2], ['dz', 'Dưới boong', 2], ['x', 'Cách lái', 1]], man: [['h', 'Cao chữ', 2], ['dz', 'Dưới boong', 2], ['x', 'Cách lái', 1]], lai: [['h', 'Cao chữ', 2], ['dz', 'Dưới boong', 2]], doc: [['w', 'Bề rộng', 2], ['dz', 'Dưới boong', 2], ['x0', 'Từ (m từ lái)', 1], ['x1', 'Đến (m từ lái)', 1]], cheo: [['x', 'Cách lái', 1], ['w', 'Bề rộng', 2], ['ang', 'Nghiêng (°)', 0], ['n', 'Số vạch', 0], ['gap', 'Cách nhau', 2]] };
+function drawMarks() {
+  const el = $('#sdMarks'); if (!el) return; const M = st.model.opts.marks || [];
+  el.innerHTML = M.map((m, i) => { const D = MARK_DEF[m.t]; return `<div style="border:1px solid #2A3A45;border-radius:6px;padding:6px 7px;margin-bottom:6px"><div class="flex" style="gap:6px;align-items:center;flex-wrap:nowrap"><b style="flex:1;font-weight:600">${MARK_NAME[m.t]}</b><input type="color" data-mk="${i},col" value="${m.col || D.col}" aria-label="Màu" style="width:34px;height:22px;padding:0;border:0;background:none"><button class="btn sm" data-mkd="${i}" style="padding:0 6px" aria-label="Xóa ${MARK_NAME[m.t]}">✕</button></div>${D.text !== undefined ? `<input class="cell" data-mk="${i},text" value="${esc(m.text === undefined ? D.text : m.text)}" maxlength="40" aria-label="Nội dung chữ" style="width:100%;height:28px;text-align:left;margin-top:5px">` : ''}
+    <div class="grid g3" style="gap:4px;margin-top:5px">${MARK_FLD[m.t].map(([k, n, d]) => { const v = m[k] === undefined ? D[k] : m[k]; return `<div class="fld"><label for="sdMk${i}${k}">${m.t === 'doc' && k === 'dz' && m.wl ? 'Trên mớn' : n}</label><div class="in"><input id="sdMk${i}${k}" data-mk="${i},${k}" value="${v === '' ? '' : fmt(v, d)}" placeholder="tự đặt"></div></div>`; }).join('')}</div>${m.t === 'doc' ? `<label style="display:flex;gap:6px;align-items:center;margin-top:5px"><input type="checkbox" data-mkw="${i}" ${m.wl ? 'checked' : ''}> Song song đường nước (không theo mép boong)</label>` : ''}</div>`; }).join('')
+    + `<div class="grid g2" style="gap:4px">${Object.entries(MARK_NAME).map(([k, n]) => `<button class="btn sm" data-mka="${k}">+ ${n}</button>`).join('')}</div><div class="muted" style="margin-top:4px">Chữ và vạch bám theo mặt vỏ, hai mạn giống nhau. Đơn vị mét.</div>`;
+}
+function bindMarks() {
+  const el = $('#sdMarks'), M = () => (st.model.opts.marks = st.model.opts.marks || []);
+  el.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.mka) { const t = b.dataset.mka, L = ship().L, o = { t, col: MARK_DEF[t].col }; if (MARK_DEF[t].text !== undefined) { o.text = (M().find((m) => m.text) || {}).text || (A.p.name || 'TÊN TÀU').toUpperCase(); const c = shipColors(st.model.opts).hull; if (((c >> 16 & 255) * 0.3 + (c >> 8 & 255) * 0.59 + (c & 255) * 0.11) > 150) o.col = '#15191c'; } if (t === 'man') o.x = r2(L / 2); if (t === 'cheo') o.x = r2(L * 0.74); M().push(o); } else if (b.dataset.mkd) { M().splice(+b.dataset.mkd, 1); if (!M().length) delete st.model.opts.marks; } else return; drawMarks(); changed(false); };
+  el.onchange = (e) => { const t = e.target; if (t.dataset.mkw !== undefined) { const m = M()[+t.dataset.mkw]; if (t.checked) { m.wl = true; m.dz = 0.6; } else { delete m.wl; m.dz = 0.3; } drawMarks(); changed(false); return; } if (!t.dataset.mk) return; const [i, k] = t.dataset.mk.split(','), m = M()[+i]; if (k === 'col' || k === 'text') m[k] = t.value; else if (t.value.trim() === '' && MARK_DEF[m.t][k] === '') m[k] = ''; else m[k] = num(t.value.replace(',', '.'), MARK_DEF[m.t][k]); changed(false); };
 }
 const hexOf = (n) => '#' + n.toString(16).padStart(6, '0');
 function curColors() { const c = shipColors(st.model.opts); return { hull: hexOf(c.hull), super: hexOf(c.super), deck: hexOf(c.deck), boot: hexOf(c.boot) }; }
@@ -156,9 +171,9 @@ function setMode(m, vid) {
   if (m === 'big3d') { $('.wcv').appendChild(wrap); wrap.style.cssText = 'position:absolute;inset:0;margin:0'; cv3.style.height = '100%'; cv3.style.borderRadius = '0'; $('#sdCv').style.visibility = 'hidden'; $('#sd3dTip').textContent = '— đang mở lớn ở giữa'; $('#sdHint').textContent = HINT3; }
   else if (was === 'big3d') { $('#sd3dHome').appendChild(wrap); wrap.style.cssText = 'position:relative;margin-top:5px'; cv3.style.height = '210px'; cv3.style.borderRadius = '6px'; $('#sdCv').style.visibility = ''; $('#sd3dTip').textContent = '(kéo để xoay, bấm khối để chọn)'; st.h3 = null; setTool(st.tool); }
   if (m === 'single') { fitView(); if (st.tool === 'guide') setTool('edit'); } else if (m === 'board') { if (st.tool === 'dim' || st.tool.startsWith('ref:')) setTool('edit'); fitBoard(); }
-  refreshAll(); if (st.p3) { if (m === 'big3d') build3dExtras(); render3d(); }
+  refreshAll(); if (st.p3) { drawings3d(); if (m === 'big3d') build3dExtras(); render3d(); }
 }
-const HINT3 = '3D lớn: bấm vào khối để chọn — mỗi góc khối một điểm nắm (vàng; hồng: các góc đã dính nhau, ví dụ «A=B»). Kéo góc để dời: xem Trên → kéo theo mặt ngang, Mạn / Mũi → theo mặt đứng, Xoay → theo mặt hướng về mắt nhìn (giữ Ctrl: mặt ngang); Shift khóa một trục; kéo tới gần góc khác thì dính vào. Đối xứng: góc bên kia theo; Alt: chỉ dời một góc (tách góc dính). Bấm đúp lên cạnh: thêm góc; chuột phải vào góc: bỏ cạnh đứng qua góc đó (Shift + chuột phải: bỏ cả tầng góc). Shift + kéo khối: dời cả khối. Chi tiết thư viện: kéo để dời, điểm vàng đổi cỡ, điểm tím xoay. Nhiều món: Ctrl + bấm từng món, hoặc Shift + kéo một khung; món trong cụm bấm là chọn cả cụm (Alt + bấm: riêng món đó). Kéo chỗ trống: xoay (hoặc dời khi xem thẳng), lăn chuột: phóng to. Ctrl+Z hoàn tác.';
+const HINT3 = '3D lớn: bấm vào khối để chọn — mỗi góc khối một điểm nắm (vàng; hồng: các góc đã dính nhau, ví dụ «A=B»). Kéo góc để dời: xem Trên → kéo theo mặt ngang, Mạn / Mũi → theo mặt đứng, Xoay → theo mặt hướng về mắt nhìn (giữ Ctrl: mặt ngang); Shift khóa một trục; kéo tới gần góc khác thì dính vào. Đối xứng: góc bên kia theo; Alt: chỉ dời một góc (tách góc dính). Bấm đúp lên cạnh: thêm góc; chuột phải vào góc: bỏ cạnh đứng qua góc đó (Shift + chuột phải: bỏ cả tầng góc). Shift + kéo khối: dời cả khối. Chi tiết thư viện: kéo để dời, điểm vàng đổi cỡ, điểm tím xoay. Nhiều món: Ctrl + bấm từng món, hoặc Shift + kéo một khung; món trong cụm bấm là chọn cả cụm (Alt + bấm: riêng món đó). Kéo chỗ trống: xoay (hoặc dời khi xem thẳng), chuột phải kéo: dời khung nhìn, lăn chuột: phóng to. Ctrl+Z hoàn tác.';
 
 // ---------- danh sách ảnh / hình chiếu ----------
 function drawViews() {
@@ -208,7 +223,7 @@ function drawSel() {
   const pt = r.leaf && r.node.kind === 'point', src = st.geom && st.geom.src ? st.geom.src[p.id] : '';
   h += r.leaf ? `<div class="muted" style="margin:2px 0 6px">${esc(r.names.join(' › '))}${r.node.key ? ' — đèn nối với bảng Đèn ở tab 3' : ''}${src ? '<br>Dựng từ: ' + esc(src) : ''}</div>` : '<div style="color:#FF8A8A;margin:2px 0 6px">Chọn đến nấc cuối để app biết dựng chi tiết này.</div>';
   h += `<input id="sdNote" class="cell" value="${esc(p.note || '')}" placeholder="Ghi chú (tùy ý)" style="width:100%;margin-bottom:5px;text-align:left;height:28px">`;
-  if (!pt) h += `<div class="grid g3" style="gap:4px">${[['h', 'Cao'], ['w', 'Rộng'], ['l', 'Dài']].map(([k, n]) => `<div class="fld"><label for="sdN${k}">${n} (m)</label><div class="in"><input id="sdN${k}" data-num="${k}" value="${p.num && p.num[k] ? fmt(p.num[k], 2) : ''}" placeholder="tự tính"></div></div>`).join('')}</div>`;
+  if (!pt && !isSec(p)) h += `<div class="grid g3" style="gap:4px">${[['h', 'Cao'], ['w', 'Rộng'], ['l', 'Dài']].map(([k, n]) => `<div class="fld"><label for="sdN${k}">${n} (m)</label><div class="in"><input id="sdN${k}" data-num="${k}" value="${p.num && p.num[k] ? fmt(p.num[k], 2) : ''}" placeholder="tự tính"></div></div>`).join('')}</div>`;
   // nét thẳng / cong mềm, bo góc; cửa kính cho khối
   if (p.kind === 'poly' || p.kind === 'line') {
     h += `<div class="flex" style="gap:6px;align-items:center;margin-top:6px;flex-wrap:nowrap"><span class="muted" style="white-space:nowrap">Nét</span><div class="seg" id="sdCurve"><button data-cv="0" class="${p.curve ? '' : 'on'}">Thẳng</button><button data-cv="1" class="${p.curve ? 'on' : ''}">Cong mềm</button></div><span class="muted" style="white-space:nowrap">Bo góc</span><div class="in" style="width:58px"><input id="sdFillet" class="cell" value="${p.fillet > 0 ? fmt(p.fillet, 2) : ''}" placeholder="0" style="width:100%;height:24px" aria-label="Bán kính bo góc (m)"></div><span class="muted">m</span></div>
@@ -219,10 +234,11 @@ function drawSel() {
   // điểm đang chọn (trên bàn vẽ hoặc 3D): gõ tọa độ, góc sắc
   const hs = st.h3sel && st.h3sel.pid === p.id ? p : null, hv = hs && viewById(p.view), hc = hv && C(hv);
   if (hs && hc.ok && p.pts[st.h3sel.k]) { const a = hc.toShip(p.pts[st.h3sel.k]), lab = AX[hv.kind]; h += `<div class="lbl" style="margin-top:7px">Điểm ${st.h3sel.k + 1} đang chọn (${{ side: 'hình mạn', top: 'mặt boong', front: 'hình mũi', back: 'hình lái' }[hv.kind]})</div><div class="grid g2" style="gap:4px;margin-top:3px">${[0, 1].map((i) => `<div class="fld"><label for="sdH${i}">${lab[i]} (m)</label><div class="in"><input id="sdH${i}" data-hc="${i}" value="${fmt(a[i], 2)}"></div></div>`).join('')}</div>${p.curve || p.fillet > 0 ? `<label style="display:flex;gap:6px;align-items:center;margin-top:4px"><input type="checkbox" id="sdSharp" ${(p.sharp || []).includes(st.h3sel.k) ? 'checked' : ''}> Góc sắc ở điểm này</label>` : ''}`; }
+  const hullSel = r.leaf && r.node.role.startsWith('hull'); if (hullSel) h += hullPanel(p);
   const tool = r.leaf && ['block', 'wing', 'bulwark', 'mast', 'yard', 'radar', 'gun', 'cyl', 'tube'].includes(r.node.role); if (tool) h += TL.colorHTML([p.id]) + (['block', 'wing'].includes(r.node.role) ? TL.singleHTML() : '');
   const solc = st.mode === 'big3d' && st.geom && r.leaf && ['block', 'wing'].includes(r.node.role) ? solidFor(st.geom.links[p.id] || [p.id]) : null;
   if (solc && solc.corners) h += cornerPanel(solc);
-  el.innerHTML = h; if (tool) { TL.bindColor([p.id]); TL.bindCommon([p.id]); }
+  el.innerHTML = h; if (hullSel) bindHullPanel(p); if (tool) { TL.bindColor([p.id]); TL.bindCommon([p.id]); }
   if (solc && solc.corners) bindCornerPanel(solc);
   $$('#sdSel [data-hc]').forEach((i) => { i.onchange = () => { const o = p.pts[st.h3sel.k].slice(), a = hc.toShip(o); a[+i.dataset.hc] = num(i.value.replace(',', '.'), a[+i.dataset.hc]); p.pts[st.h3sel.k] = hc.toPx(a); boardToCorners(p, hv, [[o, p.pts[st.h3sel.k]]]); changed(); }; });
   const shp = $('#sdSharp'); if (shp) shp.onchange = () => { const k = st.h3sel.k, s0 = new Set(p.sharp || []); if (shp.checked) s0.add(k); else s0.delete(k); p.sharp = [...s0].sort((x, y) => x - y); changed(false); };
@@ -233,27 +249,55 @@ function drawSel() {
   $('#sdNote').oninput = (e) => { p.note = e.target.value; drawParts(); };
   $$('#sdSel [data-num]').forEach((i) => { i.onchange = () => { p.num = p.num || {}; const v = num(i.value, 0); if (v > 0) p.num[i.dataset.num] = v; else delete p.num[i.dataset.num]; changed(false); }; });
   $('#sdDelP').onclick = () => delPart(p.id);
-  $('#sdDup').onclick = () => { fresh(); const so = solidFor([p.id]); if (so && so.corners) { if (/(^|canh)[TP]$/.test(p.type[p.type.length - 1] || '')) TL.mir([p.id]); else TL.dup([p.id]); return; } const q = clone(p); q.id = uid('p'); delete q.grp; const last = q.type[q.type.length - 1] || ''; const sw = { T: 'P', P: 'T', canhT: 'canhP', canhP: 'canhT' }; if (q.c3) { if (sw[last]) q.c3.rings = q.c3.rings.map((rr) => rr.map(([x, y, z]) => [x, -y, z])); else delete q.c3; } if (sw[last]) q.type[q.type.length - 1] = sw[last]; else { const v = viewById(p.view), c = v && C(v), k = c && c.ok ? 1 / c.su : 12; q.pts = q.pts.map(([x, y]) => [x + k, y + k]); } st.model.parts.push(q); st.sel = q.id; drawSel(); changed(); };
+  $('#sdDup').onclick = () => { if (isSec(p)) { ($('#sdSec1') || $('#sdSec5')).click(); return; } fresh(); const so = solidFor([p.id]); if (so && so.corners) { if (/(^|canh)[TP]$/.test(p.type[p.type.length - 1] || '')) TL.mir([p.id]); else TL.dup([p.id]); return; } const q = clone(p); q.id = uid('p'); delete q.grp; const last = q.type[q.type.length - 1] || ''; const sw = { T: 'P', P: 'T', canhT: 'canhP', canhP: 'canhT' }; if (q.c3) { if (sw[last]) q.c3.rings = q.c3.rings.map((rr) => rr.map(([x, y, z]) => [x, -y, z])); else delete q.c3; } if (sw[last]) q.type[q.type.length - 1] = sw[last]; else { const v = viewById(p.view), c = v && C(v), k = c && c.ok ? 1 / c.su : 12; q.pts = q.pts.map(([x, y]) => [x + k, y + k]); } st.model.parts.push(q); st.sel = q.id; drawSel(); changed(); };
+}
+// ---------- nắn vỏ theo nhiều mặt cắt ----------
+const isSec = (p) => { const r = p && resolve(p.type); return !!r && r.leaf && r.node.role === 'hullSection' && p.kind !== 'point'; };
+const secParts = () => st.model.parts.filter((p) => isSec(p) && viewById(p.view)).sort((a, b) => (a.sx || 0) - (b.sx || 0));
+const secX = (p) => (+p.sx || 0) * ship().L;
+function hullPanel(p) {
+  const S = secParts(), L = ship().L;
+  return `<div class="lbl" style="margin-top:8px">Mặt cắt thân tàu — ${S.length ? S.length + ' cái' : 'chưa có'}</div>${S.map((q, i) => `<div class="flex" style="gap:4px;margin-top:3px;align-items:center;flex-wrap:nowrap"><button class="btn sm ${q.id === p.id ? 'pri' : ''}" data-sec="${q.id}" style="flex:1;min-width:0;text-align:left">Mặt cắt ${i + 1}</button><input class="cell mono" data-secx="${q.id}" value="${fmt(secX(q) + L / 2, 1)}" style="width:62px;height:26px" aria-label="Mặt cắt ${i + 1} cách lái (m)"><span class="muted" style="white-space:nowrap">m từ lái</span><button class="btn sm" data-secd="${q.id}" style="padding:0 6px" aria-label="Xóa mặt cắt ${i + 1}">✕</button></div>`).join('')}
+  <div class="flex" style="gap:5px;margin-top:5px"><button class="btn sm ${S.length < 2 ? 'pri' : ''}" id="sdSec5" style="flex:1">${S.length > 1 ? 'Chia lại 5 mặt cắt' : 'Tạo 5 mặt cắt để nắn vỏ'}</button>${S.length > 1 ? '<button class="btn sm" id="sdSec1" style="flex:1">+ Thêm mặt cắt</button>' : ''}</div>
+  <div class="muted" style="margin-top:4px">${S.length > 1 ? 'Chọn một mặt cắt rồi mở 3D lớn: kéo các điểm trên sườn để nắn vỏ, hai mạn theo nhau. Trên bàn vẽ thì kéo ở ô nhìn từ mũi. Muốn gờ sắc: chọn điểm, tick «Góc sắc».' : 'App lấy 5 sườn từ vỏ đang có, bạn kéo từng điểm cho đúng bản vẽ đường hình; vỏ chuyển dần giữa các mặt cắt.'}</div>`;
+}
+function newSection(x, H) { const v = targetView('front'), c = C(v); st.model.parts.push({ id: uid('p'), view: v.id, type: ['than', 'matcat'], pts: hullSectionAt(H, x).map((q) => c.toPx(q)), kind: 'line', note: '', num: {}, curve: true, sx: Math.round(x / ship().L * 1e5) / 1e5 }); return st.model.parts[st.model.parts.length - 1]; }
+function bindHullPanel(p) {
+  const L = () => ship().L, pick = (id) => { st.sel = id; st.h3sel = null; drawSel(); drawParts(); paint(); };
+  $$('#sdSel [data-sec]').forEach((b) => { b.onclick = () => pick(b.dataset.sec); });
+  $$('#sdSel [data-secx]').forEach((i) => { i.onchange = () => { const q = partOf(i.dataset.secx), v = num(i.value.replace(',', '.'), secX(q) + L() / 2); const c = C(viewById(q.view)), Z0 = c.ok && st.geom ? secZ(q, c) : null; q.sx = Math.round((v - L() / 2) / L() * 1e5) / 1e5; if (Z0) { const Z = secZ(q, c), k = (Z.zt - Z.zb) / Math.max(0.01, Z.b - Z.a); q.pts = q.pts.map((z) => { const a = c.toShip(z); return c.toPx([a[0], Z.zb + (a[1] - Z.a) * k]); }); } changed(); }; });
+  $$('#sdSel [data-secd]').forEach((b) => { b.onclick = () => { const id = b.dataset.secd; st.model.parts = st.model.parts.filter((q) => q.id !== id); if (id === p.id) st.sel = null; changed(); drawSel(); }; });
+  const mk = (xs) => { const H = hullOnly(st.model, ship()).H; return { H, xs: xs.map((k) => H.xa + H.L * k) }; };
+  $('#sdSec5').onclick = () => { const { H, xs } = mk([0.02, 0.2, 0.5, 0.78, 0.93]), old = new Set(secParts().map((q) => q.id)), n = xs.map((x) => newSection(x, H)); st.model.parts = st.model.parts.filter((q) => !old.has(q.id)); if (st.model.template) delete st.model.template; pick(n[2].id); applyNow(); };
+  const a = $('#sdSec1'); if (a) a.onclick = () => { const H = hullOnly(st.model, ship()).H, X = [H.xa, ...secParts().map(secX), H.xf]; let b = 0; for (let i = 0; i + 1 < X.length; i++) if (X[i + 1] - X[i] > X[b + 1] - X[b]) b = i; const q = newSection((X[b] + X[b + 1]) / 2, H); pick(q.id); applyNow(); };
 }
 // chi tiết thư viện đang chọn: kích thước, hướng, vị trí
 function drawFitSel(el, f) {
   const K = FIT_KINDS[f.kind] || { name: f.kind }, fld = (k, n, v, d = 2) => `<div class="fld"><label for="sdF${k}">${n}</label><div class="in"><input id="sdF${k}" data-fk="${k}" value="${fmt(v, d)}"></div></div>`;
+  const dims = K.dims !== undefined ? K.dims : K.two ? 'wh' : K.q ? '' : 'lwh';
   let h = `<div><b>${esc(K.name)}</b> <span class="muted">(thư viện)</span></div>${K.tip ? `<div class="muted" style="margin:2px 0 4px">${esc(K.tip)}</div>` : ''}`;
   h += `<input id="sdFNote" class="cell" value="${esc(f.note || '')}" placeholder="Ghi chú (tùy ý)" style="width:100%;margin:4px 0 5px;text-align:left;height:28px">`;
-  h += `<div class="grid g3" style="gap:4px">${K.q && !K.two ? '' : (K.two ? '' : fld('l', 'Dài (m)', f.l)) + fld('w', K.two ? 'Rộng lồng (m)' : 'Rộng (m)', f.w) + fld('h', K.two ? 'Cao lồng (m)' : 'Cao (m)', f.h)}</div>`;
+  h += `<div class="grid g3" style="gap:4px">${dims.includes('l') ? fld('l', 'Dài (m)', f.l) : ''}${dims.includes('w') ? fld('w', K.two ? 'Rộng lồng (m)' : 'Rộng (m)', f.w) : ''}${dims.includes('h') ? fld('h', K.two ? 'Cao lồng (m)' : 'Cao (m)', f.h) : ''}</div>`;
   h += `<div class="grid g3" style="gap:4px;margin-top:4px">${fld('rot', 'Xoay (°)', f.rot || 0, 0)}`;
   const pf = K.pf || []; pf.forEach(([k, n, d, df], i) => { if (i % 3 === 2) h += '</div><div class="grid g3" style="gap:4px;margin-top:4px">'; h += fld(k, n, f[k] === undefined ? (df === undefined ? 0 : df) : f[k], d); });
   h += '</div>';
   if (!K.q) h += `<div class="lbl" style="margin-top:6px">Vị trí (m)</div><div class="grid g3" style="gap:4px;margin-top:3px">${fld('x', 'Dọc (mũi +)', f.x)}${fld('y', 'Ngang (phải +)', f.y)}${fld('z', 'Cao từ ky', f.z)}</div>`;
   // chi tiết theo điểm: tọa độ tàu của từng điểm
-  if (K.q && f.q) h += f.q.map((q, i) => { const a = qShip(f, q); return `<div class="lbl" style="margin-top:5px">${esc((K.qn || [])[i] || 'Điểm ' + (i + 1))} (m)</div><div class="grid g3" style="gap:4px;margin-top:2px">${['Dọc', 'Ngang', 'Cao'].map((n, k) => `<div class="fld"><div class="in"><input data-fq="${i},${k}" value="${fmt(a[k], 2)}" aria-label="${esc((K.qn || [])[i] || '')} ${n} (m)"></div></div>`).join('')}</div>`; }).join('');
+  for (const [k, n] of K.sw || []) h += `<label style="display:flex;gap:6px;align-items:center;margin-top:5px"><input type="checkbox" data-fsw="${k}" ${f[k] ? 'checked' : ''}> ${n}</label>`;
+  if (K.pr && f.pr) h += `<div class="lbl" style="margin-top:6px">Biên dạng: bán kính · độ cao (m)</div><div style="max-height:190px;overflow:auto">${f.pr.map((q, i) => `<div class="flex" style="gap:4px;margin-top:3px;align-items:center;flex-wrap:nowrap"><span class="mono" style="width:18px">${i + 1}</span><input class="cell mono" data-fp="${i},0" value="${fmt(q[0], 2)}" style="flex:1;min-width:0;height:26px" aria-label="Bán kính điểm ${i + 1} (m)"><input class="cell mono" data-fp="${i},1" value="${fmt(q[1], 2)}" style="flex:1;min-width:0;height:26px" aria-label="Độ cao điểm ${i + 1} (m)"><button class="btn sm" data-fpd="${i}" style="padding:0 6px" aria-label="Bỏ điểm ${i + 1}" ${f.pr.length > 2 ? '' : 'disabled'}>✕</button></div>`).join('')}</div><button class="btn sm" id="sdFpA" style="width:100%;margin-top:4px">+ Thêm điểm ở trên cùng</button>`;
+  if (K.qv && f.q) h += `<div class="lbl" style="margin-top:6px">${f.q.length} điểm · dọc / ngang / cao (m)</div><div style="max-height:190px;overflow:auto">${f.q.map((q, i) => { const a = qShip(f, q); return `<div class="flex" style="gap:3px;margin-top:3px;align-items:center;flex-wrap:nowrap"><span class="mono" style="width:16px">${i + 1}</span>${[0, 1, 2].map((k) => `<input class="cell mono" data-fq="${i},${k}" value="${fmt(a[k], 2)}" style="flex:1;min-width:0;height:26px;padding:0 3px" aria-label="Điểm ${i + 1} ${['dọc', 'ngang', 'cao'][k]} (m)">`).join('')}<button class="btn sm" data-fqd="${i}" style="padding:0 5px" aria-label="Bỏ điểm ${i + 1}" ${f.q.length > K.qv ? '' : 'disabled'}>✕</button></div>`; }).join('')}</div>`;
+  else if (K.q && f.q) h += f.q.map((q, i) => { const a = qShip(f, q); return `<div class="lbl" style="margin-top:5px">${esc((K.qn || [])[i] || 'Điểm ' + (i + 1))} (m)</div><div class="grid g3" style="gap:4px;margin-top:2px">${['Dọc', 'Ngang', 'Cao'].map((n, k) => `<div class="fld"><div class="in"><input data-fq="${i},${k}" value="${fmt(a[k], 2)}" aria-label="${esc((K.qn || [])[i] || '')} ${n} (m)"></div></div>`).join('')}</div>`; }).join('');
   h += TL.colorHTML([f.id]) + `<label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="sdFShow" ${f.hide ? '' : 'checked'}> Hiện trên tàu</label>`;
   h += `<div class="flex" style="gap:5px;margin-top:6px"><button class="btn sm" id="sdFMir" style="flex:1">Sang mạn kia</button><button class="btn sm" id="sdFDup" style="flex:1">Nhân bản</button></div><button class="btn sm warn" id="sdFDel" style="width:100%;margin-top:5px">Xóa chi tiết</button>` + TL.singleHTML();
-  h += `<div class="muted" style="margin-top:5px">${K.wall ? 'Trên 3D lớn: kéo để dời dọc theo vách đang gắn' : K.q || K.under || K.free ? 'Trên 3D lớn: kéo chi tiết để dời (giữ nguyên độ cao; xem Mạn / Mũi thì dời cả độ cao)' : 'Trên 3D lớn: kéo chi tiết để dời (tự bám mặt boong / nóc)'}, ${K.q ? 'kéo từng điểm xanh dương để dời đầu / góc (giữ Ctrl: dính vào chỗ chuột chỉ trên tàu)' : 'kéo điểm vàng để đổi cỡ, điểm tím để xoay'}${K.g === 'Vũ khí' ? ' (xoay = hướng nòng)' : ''}. Phím R / Shift+R: xoay 15°.</div>`;
+  h += `<div class="muted" style="margin-top:5px">${K.wall ? 'Trên 3D lớn: kéo để dời dọc theo vách đang gắn' : K.q || K.under || K.free ? 'Trên 3D lớn: kéo chi tiết để dời (giữ nguyên độ cao; xem Mạn / Mũi thì dời cả độ cao)' : 'Trên 3D lớn: kéo chi tiết để dời (tự bám mặt boong / nóc)'}, ${K.pr ? 'kéo từng điểm xanh dương để nắn biên dạng, bấm đúp lên đường biên để thêm điểm, chuột phải vào điểm để bỏ' : K.q ? 'kéo từng điểm xanh dương để dời đầu / góc (giữ Ctrl: dính vào chỗ chuột chỉ trên tàu)' + (K.qv ? '; bấm đúp lên đường để thêm điểm, chuột phải vào điểm để bỏ' : '') : 'kéo điểm vàng để đổi cỡ, điểm tím để xoay'}${K.g === 'Vũ khí' ? ' (xoay = hướng nòng)' : ''}. Phím R / Shift+R: xoay 15°.</div>`;
   el.innerHTML = h;
   $$('#sdSel [data-fk]').forEach((i) => { i.onchange = () => { const k = i.dataset.fk, v = num(i.value.replace(',', '.'), f[k] || 0); if (['l', 'w', 'h', 'bl'].includes(k) && !(v > 0.02)) return; f[k] = ['n', 'rows', 'cols'].includes(k) ? Math.max(f.kind === 'funnel' || f.kind === 'ramp' || f.kind === 'sailmast' ? 0 : 1, Math.round(v)) : v; changed(); }; });
   TL.bindColor([f.id]); TL.bindCommon([f.id]); $('#sdFShow').onchange = (e) => { if (e.target.checked) delete f.hide; else f.hide = true; applyNow(); };
   $$('#sdSel [data-fq]').forEach((i) => { i.onchange = () => { const [a, k] = i.dataset.fq.split(',').map(Number), p = qShip(f, f.q[a]); p[k] = num(i.value.replace(',', '.'), p[k]); f.q[a] = qLocal(f, p); changed(); }; });
+  $$('#sdSel [data-fsw]').forEach((i) => { i.onchange = () => { if (i.checked) f[i.dataset.fsw] = true; else delete f[i.dataset.fsw]; applyNow(); }; });
+  $$('#sdSel [data-fp]').forEach((i) => { i.onchange = () => { const [a, k] = i.dataset.fp.split(',').map(Number), v = num(i.value.replace(',', '.'), f.pr[a][k]); f.pr[a][k] = r2(k ? v : Math.max(0, v)); changed(); }; });
+  $$('#sdSel [data-fpd]').forEach((b) => { b.onclick = () => { if (f.pr.length > 2) { f.pr.splice(+b.dataset.fpd, 1); applyNow(); } }; }); $$('#sdSel [data-fqd]').forEach((b) => { b.onclick = () => { if (f.q.length > (K.qv || 9)) { f.q.splice(+b.dataset.fqd, 1); applyNow(); } }; });
+  { const b = $('#sdFpA'); if (b) b.onclick = () => { const q = f.pr[f.pr.length - 1]; if (q[0] < 0.02) { const o = f.pr[f.pr.length - 2]; f.pr.splice(f.pr.length - 1, 0, [r2((o[0] + q[0]) / 2), r2((o[1] + q[1]) / 2)]); } else f.pr.push([q[0], r2(q[1] + 0.5)]); applyNow(); }; }
   $('#sdFNote').oninput = (e) => { f.note = e.target.value; drawParts(); };
   $('#sdFDel').onclick = () => delPart(f.id);
   $('#sdFMir').onclick = () => { const g = mirrorFit(f); g.id = uid('f'); st.model.fits.push(g); st.sel = g.id; drawSel(); changed(); };
@@ -275,7 +319,8 @@ function setTool(t) {
 function bind() {
   $('#sdClose').onclick = close;
   $('#sdUndo').onclick = () => undo(-1); $('#sdRedo').onclick = () => undo(1); histBtns();
-  $('#sd3dBar').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; st.cam3 = b.dataset.c; if (st.p3) { st.p3.oz = 1; st.p3.ox = 0; st.p3.oy = 0; } drawBar3(); render3d(); };
+  $('#sd3dBar').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; st.cam3 = b.dataset.c; if (st.p3) { st.p3.oz = 1; st.p3.ox = 0; st.p3.oy = 0; st.p3.ow = 0; } drawBar3(); drawings3d(); if (st.sel && fitOf(st.sel) && fitOf(st.sel).pr) build3dExtras(); render3d(); };
+  if (st.dw === undefined) { st.dw = true; st.dwA = 0.7; } $('#sdDwOn').checked = st.dw; $('#sdDwA').value = Math.round(st.dwA * 100); $('#sdDwOn').onchange = (e) => { st.dw = e.target.checked; drawings3d(); render3d(); }; $('#sdDwA').oninput = (e) => { st.dwA = e.target.value / 100; if (st.p3 && st.p3.dw) for (const m of st.p3.dw.children) m.material.opacity = st.dwA; render3d(); };
   $('#sdTools').onclick = (e) => { const t = e.target.dataset.t; if (t) setTool(st.tool === t && t !== 'edit' ? 'edit' : t); };
   $('#sdMode').onclick = (e) => { const b = e.target.closest('button'); if (b && !b.disabled) setMode(b.dataset.m); };
   $('#sdFit').onclick = () => { if (st.mode === 'board') fitBoard(); else fitView(); paint(); };
@@ -300,6 +345,7 @@ function bind() {
     else if (t.id === 'sdRoofDeck') o.roofDeck = t.checked; else if (t.id === 'sdHullNoCol') { if (t.value) o.hullNoCol = t.value; else delete o.hullNoCol; } else return;
     drawCols(); changed(false); };
   $('#sdCols').oninput = (e) => { if (e.target.id !== 'sdHullNo') return; st.model.opts.hullNo = e.target.value; clearTimeout(st.tn); st.tn = setTimeout(() => changed(false), 400); };
+  bindMarks();
   $('#sdTpl').onclick = async () => {
     if (st.model.parts.length && !(await uiConfirm('Thay mô hình đang vẽ bằng mẫu tàu pháo chung chung?'))) return;
     st.model = makeTemplate(); st.model.guides = []; st.cur = st.model.views[0].id;
@@ -332,6 +378,7 @@ function onKey(e) {
   const drawing = st.draft || st.tool === 'guide';
   if (drawing && /^[0-9.,;\-]$/.test(e.key)) { st.typed += e.key; paint(); e.preventDefault(); e.stopPropagation(); return; }
   if (e.key === 'Backspace' && st.typed) { st.typed = st.typed.slice(0, -1); paint(); e.preventDefault(); e.stopPropagation(); return; }
+  if (st.path && (e.key === 'Enter' || e.key === 'Backspace')) { if (e.key === 'Enter') pathFinish(); else { st.path.pts.pop(); if (!st.path.pts.length) st.path = null; pathPreview(); } e.preventDefault(); e.stopPropagation(); return; }
   if (e.key === 'Escape' && st.place) { startPlace(null); e.preventDefault(); e.stopPropagation(); return; }
   if (e.key === 'Escape' && st.flat3) { setFlat(false); e.preventDefault(); e.stopPropagation(); return; }
   if (st.msel.length && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -384,7 +431,7 @@ function targetView(kind) {
 }
 async function loadImg(v) {
   if (!v.imgId || st.img.has(v.id)) return;
-  try { const b = await getImg(v.imgId); if (!b) return; const bmp = await createImageBitmap(b), cv = document.createElement('canvas'); cv.width = bmp.width; cv.height = bmp.height; cv.getContext('2d').drawImage(bmp, 0, 0); st.img.set(v.id, cv); if (st.mode === 'single' && v.id === st.cur && !st.fitted) fitView(); paint(); } catch (e) { console.warn(e); }
+  try { const b = await getImg(v.imgId); if (!b) return; const bmp = await createImageBitmap(b), cv = document.createElement('canvas'); cv.width = bmp.width; cv.height = bmp.height; cv.getContext('2d').drawImage(bmp, 0, 0); st.img.set(v.id, cv); if (st.mode === 'single' && v.id === st.cur && !st.fitted) fitView(); paint(); if (st.p3 && st.geom) { drawings3d(); render3d(); } } catch (e) { console.warn(e); }
 }
 function imgData(v) { if (st.data.has(v.id)) return st.data.get(v.id); const cv = st.img.get(v.id); if (!cv) return null; const d = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, cv.width, cv.height); st.data.clear(); st.data.set(v.id, d); return d; }
 
@@ -544,6 +591,8 @@ function paintParts(g, kind) {
     if (sel) { const sh = new Set(p.sharp || []); V.forEach((q, k) => { const on = st.h3sel && st.h3sel.pid === p.id && st.h3sel.k === k, r = on ? 5.5 : 4; const soft = (p.curve || p.fillet > 0) && !sh.has(k); g.fillStyle = on ? '#FFFFFF' : soft ? '#00E5FF' : '#FFD54F'; if (soft) { g.beginPath(); g.arc(q[0], q[1], r, 0, 7); g.fill(); g.strokeStyle = '#0b1116'; g.lineWidth = 1; g.stroke(); } else { g.fillRect(q[0] - r, q[1] - r, 2 * r, 2 * r); g.strokeStyle = '#0b1116'; g.lineWidth = 1; g.strokeRect(q[0] - r, q[1] - r, 2 * r, 2 * r); } }); }
   }
 }
+// vị trí các mặt cắt thân tàu trên ô hình mạn / mặt boong
+function paintStations(g, kind) { if (kind !== 'side' && kind !== 'top') return; const S = secParts(); if (S.length < 2 || !st.geom) return; const H = st.geom.hull; g.font = 'bold 10px Segoe UI'; S.forEach((p, i) => { const x = secX(p), on = p.id === st.sel, a = m2s(kind, kind === 'side' ? [x, H.zBot(clampV(x, H.xa, H.xf)) - 0.6] : [x, -H.hb(clampV(x, H.xa, H.xf)) - 0.6]), b = m2s(kind, kind === 'side' ? [x, H.zTop(clampV(x, H.xa, H.xf)) + 0.3] : [x, H.hb(clampV(x, H.xa, H.xf)) + 0.6]); line(g, a, b, on ? '#00B8D4' : '#FF6D00', on ? 2 : 1.2, [5, 3]); g.fillStyle = on ? '#00838F' : '#E65100'; g.fillText(String(i + 1), a[0] + 3, Math.max(a[1], b[1])); }); }
 // các khối của nhóm đang chọn
 const selIds = () => (st.sel && st.geom && st.geom.links && st.geom.links[st.sel]) || (st.sel ? [st.sel] : []);
 // hình chiếu tự sinh trong ô kind: nhìn từ mũi / lái (fb), mặt boong (top), hình mạn (side)
@@ -578,6 +627,7 @@ function paintGhost(g, kind) {
 // chi tiết thư viện: khung bao chiếu lên từng ô
 function fitRect(kind, bb) { const [x0, y0, z0, x1, y1, z1] = bb, a = kind === 'side' ? [[x0, z0], [x1, z1]] : kind === 'top' ? [[x0, y0], [x1, y1]] : [[y0, z0], [y1, z1]]; const A = m2s(kind, a[0]), B = m2s(kind, a[1]); return [Math.min(A[0], B[0]), Math.min(A[1], B[1]), Math.abs(B[0] - A[0]), Math.abs(B[1] - A[1])]; }
 function paintFits(g, kind) {
+  if (st.mode === 'board') paintStations(g, kind);
   if (st.mode !== 'board' || !st.geom || !st.geom.fitBB) return; g.font = '10px Segoe UI';
   for (const f of st.model.fits || []) { const bb = st.geom.fitBB[f.id]; if (!bb || !isFinite(bb[0])) continue; const [x, y, w, h] = fitRect(kind, bb), sel = f.id === st.sel || st.msel.includes(f.id); g.fillStyle = sel ? 'rgba(0,229,255,.18)' : 'rgba(96,125,139,.12)'; g.fillRect(x, y, w, h); g.strokeStyle = sel ? '#00E5FF' : '#607D8B'; g.lineWidth = sel ? 2 : 1; g.setLineDash(sel ? [] : [3, 2]); g.strokeRect(x, y, w, h); g.setLineDash([]); if (sel) { g.fillStyle = '#006978'; g.fillText((FIT_KINDS[f.kind] || {}).name || '', x, y - 3); } }
 }
@@ -754,13 +804,13 @@ function rebuild3d() {
   setGroup(geom, true); P.L = geom.dims.L;
   { const R = Math.max(15, P.L * 0.65), sc = P.sun.shadow.camera; P.sun.position.set(-0.45, 0.68, 0.3).normalize().multiplyScalar(P.L * 2.5); sc.left = -R; sc.right = R; sc.top = R; sc.bottom = -R; sc.near = 1; sc.far = P.L * 6; sc.updateProjectionMatrix(); }
   const a = geom.areas; $('#sd3dInfo').innerHTML = `Dài ${fmt(geom.dims.L)} m · rộng ${fmt(geom.dims.B)} m · tĩnh không ${fmt(a.air)} m<br>Hứng gió: mạn ${Math.round(a.AL)} m² · trước ${Math.round(a.AF)} m² · tâm ${fmt(a.xc)} m${geom.warn.length ? '<br><span style="color:#FFB547">' + geom.warn.map(esc).join('<br>') + '</span>' : ''}`;
-  build3dExtras(); render3d();
+  drawings3d(); build3dExtras(); render3d();
 }
 const cam3 = () => (st.cam3 === 'orbit' ? st.p3.cam : st.p3.ocam);
 function render3d() {
   const P = st && st.p3; if (!P) return; const c = $('#sd3d'), w = c.clientWidth | 0, h = c.clientHeight | 0; if (!w || !h) return;
   P.r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); P.r.setSize(w, h, false);
-  if (st.cam3 === 'orbit') { P.cam.aspect = w / h; const R = P.L * 1.25 * P.dist; P.cam.position.set(Math.sin(P.yaw) * Math.cos(P.pitch) * R + P.ox, Math.sin(P.pitch) * R + 2 + P.oy, Math.cos(P.yaw) * Math.cos(P.pitch) * R); P.cam.lookAt(P.ox, 3 + P.oy, 0); P.cam.updateProjectionMatrix(); }
+  if (st.cam3 === 'orbit') { P.cam.aspect = w / h; const R = P.L * 1.25 * P.dist; P.cam.position.set(Math.sin(P.yaw) * Math.cos(P.pitch) * R + P.ox, Math.sin(P.pitch) * R + 2 + P.oy, Math.cos(P.yaw) * Math.cos(P.pitch) * R + (P.ow || 0)); P.cam.lookAt(P.ox, 3 + P.oy, P.ow || 0); P.cam.updateProjectionMatrix(); }
   else {
     // xem thẳng, cùng hướng với bàn vẽ: mạn — mũi bên phải; trên — mũi bên phải, mạn phải ở dưới; mũi — mạn phải bên trái
     const o = P.ocam, hh = P.L * 0.34 / P.oz; o.left = -hh * w / h; o.right = hh * w / h; o.top = hh; o.bottom = -hh;
@@ -783,8 +833,10 @@ function build3dExtras() {
   for (const id of ids) for (const r of g.ranges[id] || []) { const key = r.it + ':' + r.t0; if (seen.has(key)) continue; seen.add(key); const it = g.items[r.it]; for (let t = r.t0; t < r.t1; t++) for (let k = 0; k < 3; k++) { const v = it.idx[t * 3 + k], x = it.pos[v * 3], y = it.pos[v * 3 + 1], z = it.pos[v * 3 + 2]; const w = toW(x, y, z); pos.push(w.x, w.y, w.z); bb[0] = Math.min(bb[0], x); bb[1] = Math.min(bb[1], y); bb[2] = Math.min(bb[2], z); bb[3] = Math.max(bb[3], x); bb[4] = Math.max(bb[4], y); bb[5] = Math.max(bb[5], z); } }
   if (pos.length && !st.liveSol) { const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); const grp = new THREE.Group(); grp.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 }))); grp.add(new THREE.Mesh(geo.clone(), new THREE.MeshBasicMaterial({ color: 0x00e5ff, wireframe: true, transparent: true, opacity: 0.35, depthWrite: false }))); grp.renderOrder = 5; P.hl = grp; P.scene.add(grp); }
   st.bb3 = pos.length ? bb : null;
-  if (st.mode === 'big3d') { P.hd = new THREE.Group(); P.hd.renderOrder = 10; P.scene.add(P.hd); st.h3 = handles(ids); const rr = Math.max(0.12, Math.min(0.5, P.L / 160)); const many = st.h3.length > 40; for (const h of st.h3) { const sel = h.corner ? h.sel : st.h3sel && h.p && st.h3sel.pid === h.p.id && st.h3sel.k === h.k; const m = new THREE.Mesh(new THREE.SphereGeometry(rr * (sel ? 1.5 : 1), 12, 8), new THREE.MeshBasicMaterial({ color: sel ? 0xffffff : h.col, depthTest: false, transparent: true, opacity: 0.95 })); m.position.copy(h.w); m.renderOrder = 11; m.userData.h = h; P.hd.add(m);
+  if (st.mode === 'big3d') { P.hd = new THREE.Group(); P.hd.renderOrder = 10; P.scene.add(P.hd); st.h3 = handles(ids); const rr = Math.max(0.12, Math.min(0.5, P.L / 160)); const many = st.h3.length > 40; for (const h of st.h3) { const small = h.small ? 0.62 : h.op === 'pr' || h.op === 'q' ? 0.7 : 1, sel = h.corner ? h.sel : st.h3sel && h.p && st.h3sel.pid === h.p.id && st.h3sel.k === h.k; const m = new THREE.Mesh(new THREE.SphereGeometry(rr * small * (sel ? 1.5 : 1), 12, 8), new THREE.MeshBasicMaterial({ color: sel ? 0xffffff : h.col, depthTest: false, transparent: true, opacity: 0.95 })); m.position.copy(h.w); m.renderOrder = 11; m.userData.h = h; P.hd.add(m);
       if (h.corner && (sel || !many)) { const L = labelTex(h.lab), sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: L.tex, depthTest: false, transparent: true })); sp.scale.set(rr * 2.4 * L.a, rr * 2.4, 1); sp.position.copy(h.w).add(new THREE.Vector3(0, rr * 2.6, 0)); sp.renderOrder = 12; sp.raycast = () => {}; P.hd.add(sp); } }
+    { const f = st.h3.length && st.h3[0].fit; if (f && (st.h3[0].op === 'pr' || st.h3[0].op === 'q')) P.hd.add(fitLine(f)); }
+    if (st.h3.length && st.h3[0].sec) { const l = sectionLines(); l.userData.sec = true; P.hd.add(l); if (P.hl) P.hl.visible = false; }
     // khung các cạnh của khối góc (thấy cả cạnh khuất, như bản vẽ CAD)
     if (st.h3.length && st.h3[0].corner) { const R = st.h3[0].sol.corners, m = R.length, n = R[0].length, pos = [], add = (a, b) => { const A = toW(a[0], a[1], a[2]), B = toW(b[0], b[1], b[2]); pos.push(A.x, A.y, A.z, B.x, B.y, B.z); }; for (let i = 0; i < m; i++) for (let j = 0; j < n; j++) { add(R[i][j], R[i][(j + 1) % n]); if (i + 1 < m) add(R[i][j], R[i + 1][j]); } const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); const ls = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xFFE082, transparent: true, opacity: 0.8, depthTest: false })); ls.renderOrder = 10; ls.raycast = () => {}; P.hd.add(ls); } }
   render3d();
@@ -865,17 +917,38 @@ function cornerSets(R0, p0, first, alt, sym) {
   return { S, M, centre };
 }
 function applySets(R0, k, q) { const R = cloneR(R0); for (const [i, j] of k.S) R[i][j] = q.slice(); for (const [i, j] of k.M) R[i][j] = [q[0], -q[1], q[2]]; return R; }
+// ---------- lưới tạm khi kéo: không dựng lại cả tàu, thả chuột mới dựng ----------
+function dropLive() { const P = st.p3; if (!P || !P.live) return; P.scene.remove(P.live); P.live.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material && !o.userData.shared) o.material.dispose(); }); P.live = null; }
+// ẩn vùng tam giác r = { it, t0, t1 } trong lưới chung (co về một điểm); take: chép ra lưới riêng trước khi ẩn
+function hideRange(r, take) {
+  const mesh = st.p3.grp.children[r.it]; if (!mesh) return null; const a = mesh.geometry.attributes, ts = mesh.userData.tsrc, F = []; if (ts) { for (let f = 0; f < ts.length; f++) if (ts[f] >= r.t0 && ts[f] < r.t1) F.push(f); } else for (let t = r.t0; t < r.t1; t++) F.push(t);
+  let out = null;
+  if (take && F.length) { const geo = new THREE.BufferGeometry(); for (const [k, at] of Object.entries(a)) { const n = at.itemSize, src = at.array, d = new src.constructor(F.length * 3 * n); F.forEach((f, i) => d.set(src.subarray(f * 3 * n, (f * 3 + 3) * n), i * 3 * n)); geo.setAttribute(k, new THREE.BufferAttribute(d, n, at.normalized)); } out = new THREE.Mesh(geo, mesh.material); out.position.copy(mesh.position); out.rotation.copy(mesh.rotation); out.castShadow = out.receiveShadow = true; out.userData.shared = true; }
+  const pa = a.position; for (const f of F) for (let v = 1; v < 3; v++) pa.setXYZ(f * 3 + v, pa.getX(f * 3), pa.getY(f * 3), pa.getZ(f * 3)); pa.needsUpdate = true; return out;
+}
+const rangesOf = (ids) => { const seen = new Set(), out = []; for (const id of ids) for (const r of (st.geom.ranges[id] || [])) { const k = r.it + ':' + r.t0; if (!seen.has(k)) { seen.add(k); out.push(r); } } return out; };
+// bắt đầu kéo cả món / cụm: tách tam giác của các món ra một nhóm riêng
+function ghostStart(ids) { if (!st.p3 || !st.p3.grp || !st.geom) return false; dropLive(); const g = new THREE.Group(); for (const r of rangesOf(ids)) { const m = hideRange(r, true); if (m) g.add(m); } g.matrixAutoUpdate = false; st.p3.scene.add(g); st.p3.live = g; return true; }
+// dời nhóm đang kéo: D (m, tọa độ tàu) hoặc xoay deg quanh (cx, cy); vùng sáng và điểm nắm đi theo
+function ghostMove(D, deg = 0, cx = 0, cy = 0) {
+  const P = st.p3, M = new THREE.Matrix4(); if (deg) M.makeTranslation(cy, 0, -cx).multiply(new THREE.Matrix4().makeRotationY(-deg * Math.PI / 180)).multiply(new THREE.Matrix4().makeTranslation(-cy, 0, cx)); else M.makeTranslation(D[1], D[2], -D[0]);
+  for (const o of [P.live, P.hl, P.hd]) if (o) { o.matrixAutoUpdate = false; o.matrix.copy(M); o.matrixWorldNeedsUpdate = true; } render3d();
+}
+// đang kéo điểm nắm của một chi tiết thư viện: chỉ dựng lại chi tiết đó
+function liveFit(f, d) {
+  const P = st.p3; if (!P || !P.grp) { liveSoon(); return; } if (!d.hid) { d.hid = true; for (const r of rangesOf([f.id])) hideRange(r); }
+  dropLive(); const items = fitItems(st.model, f), g = modelGroup(THREE, { items, dims: { T: ship().T }, roofDeck: false, colors: st.geom.colors }, { shadows: true }); P.scene.add(g); P.live = g;
+  if (P.hl) { P.scene.remove(P.hl); P.hl.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); P.hl = null; }
+  // điểm nắm theo hình mới
+  const bb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; for (const it of items) for (let i = 0; i < it.pos.length; i += 3) for (let k = 0; k < 3; k++) { bb[k] = Math.min(bb[k], it.pos[i + k]); bb[k + 3] = Math.max(bb[k + 3], it.pos[i + k]); }
+  st.geom.fitBB[f.id] = bb; if (P.hd) { const H = fitHandles(f), M = P.hd.children.filter((m) => m.userData.h); if (H.length === M.length) M.forEach((m, i) => { m.position.copy(H[i].w); m.userData.h = H[i]; }); if (f.q || f.pr) { P.hd.children.filter((o) => o.userData.fl).forEach((o) => { P.hd.remove(o); o.geometry.dispose(); o.material.dispose(); }); P.hd.add(fitLine(f)); } } render3d();
+}
 // kéo góc: chỉ dựng lại khối đang kéo — ẩn tam giác cũ của khối trong lưới chung, thêm lưới tạm của khối; thả chuột mới dựng lại cả tàu
 function liveCorner(k, R) {
   const t0 = performance.now(), P = st.p3, g = st.geom; if (!P || !P.grp || !g) { liveSoon(); return; }
   const cp = c3Part(k.sol); if (!cp) return;
   if (!k.live) {
-    const seen = new Set(); let it0 = null;
-    for (const id of k.sol.ids) for (const r of g.ranges[id] || []) {
-      const key = r.it + ':' + r.t0; if (seen.has(key)) continue; seen.add(key); const mesh = P.grp.children[r.it]; if (!mesh) continue; if (!it0) it0 = g.items[r.it];
-      const pa = mesh.geometry.attributes.position, ts = mesh.userData.tsrc, hide = (t) => { for (let v = 1; v < 3; v++) pa.setXYZ(t * 3 + v, pa.getX(t * 3), pa.getY(t * 3), pa.getZ(t * 3)); };
-      if (ts) { for (let f = 0; f < ts.length; f++) if (ts[f] >= r.t0 && ts[f] < r.t1) hide(f); } else for (let t = r.t0; t < r.t1; t++) hide(t); pa.needsUpdate = true;
-    }
+    let it0 = null; for (const r of rangesOf(k.sol.ids)) { if (!it0) it0 = g.items[r.it]; hideRange(r); }
     if (!it0) { liveSoon(); return; } k.live = { it: it0 };
   }
   const H = g.hull, c3 = cp.c3, D = smoothRings(R, { curve: c3.curve, fillet: c3.fillet, sharp: c3.sharp }).map((r) => r.map((p) => p.slice()));
@@ -883,8 +956,7 @@ function liveCorner(k, R) {
   const it = k.live.it, acc = new Acc(it.col, it.flat, it.tag); acc.crease = it.crease; buildCornerSolid(acc, D);
   if (it.cols) acc.cols = new Array(acc.pos.length / 3).fill(it.cols[0]);
   const grp = modelGroup(THREE, { items: [acc], dims: { T: ship().T }, roofDeck: g.roofDeck, colors: g.colors }, { shadows: true }), mesh = grp.children[0];
-  if (P.live) { P.scene.remove(P.live); P.live.geometry.dispose(); P.live.material.dispose(); }
-  P.scene.add(mesh); P.live = mesh;
+  dropLive(); P.scene.add(mesh); P.live = mesh;
   st.liveSol = { gid: k.sol.gid, ids: k.sol.ids, role: k.sol.role, sym: k.sol.sym, cornerOpts: k.sol.cornerOpts, corners: R };
   build3dExtras(); st.tLive = performance.now() - t0;
 }
@@ -920,7 +992,8 @@ function dblCorner(e, sol) {
 }
 // chuột phải vào góc: bỏ cạnh đứng qua góc đó (cả bên đối xứng); Shift: bỏ cả tầng góc
 function ctx3(e) {
-  if (st.mode !== 'big3d' || !st.p3 || !st.p3.hd) return; const h = ray3(e).intersectObjects(st.p3.hd.children, false)[0], hd = h && h.object.userData.h; if (!hd || !hd.corner) return;
+  if (st.noCtx) { st.noCtx = false; return; }
+  if (st.mode !== 'big3d' || !st.p3 || !st.p3.hd) return; const h = ray3(e).intersectObjects(st.p3.hd.children, false)[0], hd = h && h.object.userData.h; if (hd && hd.fit && (hd.op === 'pr' || hd.op === 'q')) { const f = hd.fit, K = FIT_KINDS[f.kind] || {}, A = hd.op === 'pr' ? f.pr : f.q, m = hd.op === 'pr' ? 2 : K.qv || 99; if (A.length > m) { A.splice(hd.i, 1); applyNow(); } else if (m < 99) note('Cần giữ ít nhất ' + m + ' điểm.'); return; } if (!hd || !hd.corner) return;
   const sol = hd.sol, R = sol.corners, m = R.length, n = R[0].length, [i, j] = hd.g.at[0], cp = c3Part(sol), ex = cp ? c3x(cp.c3) : null;
   let N;
   if (e.shiftKey) { if (m <= 2) { $('#sdHint').textContent = 'Khối cần ít nhất 2 tầng góc (đáy và nóc).'; return; } N = deleteRing(R, i); }
@@ -963,6 +1036,7 @@ function bindCornerPanel(sol) {
 }
 function handles(ids) {
   if (st.msel.length) return clusterHandles();
+  if (isSec(partOf(ids[0])) && secParts().length > 1) return sectionHandles();
   const out = [], bb = st.bb3, f = fitOf(ids[0]); if (f) return fitHandles(f);
   const sol = solidFor(ids), real = {};
   if (sol && sol.corners) return cornerHandles(st.liveSol && st.liveSol.gid === sol.gid ? Object.assign({}, sol, { corners: st.liveSol.corners }) : sol);
@@ -984,15 +1058,89 @@ function handles(ids) {
   }
   return out;
 }
+// độ cao của mặt cắt ↔ độ cao trên vỏ: đáy / mép boong theo hình mạn tại chỗ đặt mặt cắt (trùng nhau khi chưa sửa hình mạn)
+function secZ(p, c) { const H = st.geom.hull, z = p.pts.map((q) => c.toShip(q)[1]), a = Math.min(...z), b = Math.max(...z), x = clampV(secX(p), H.xa, H.xf), zb = H.zBot(x), zt = H.zTop(x), k = (zt - zb) / Math.max(0.01, b - a); return { to: (q) => zb + (q - a) * k, from: (q) => a + (q - zb) / k, a, b, zb, zt }; }
+// mặt cắt thân tàu: điểm của mặt cắt đang chọn ở cả hai mạn (vàng), các mặt cắt khác nhỏ hơn (cam)
+function sectionHandles() {
+  const out = []; for (const p of secParts()) { const v = viewById(p.view), c = C(v), x = secX(p); if (!c.ok) continue; const Z = secZ(p, c); p.pts.forEach((q, k) => { const a = c.toShip(q); a[1] = Z.to(a[1]); for (const s of Math.abs(a[0]) < 0.02 ? [1] : [1, -1]) out.push({ p, v, k, kind: 'front', sec: true, sg: s, col: p.id === st.sel ? 0xFFC400 : 0xFF6D00, small: p.id !== st.sel, w: toW(x, a[0] * s, a[1]), plane: ['x', x] }); }); }
+  return out;
+}
+// đường sườn của các mặt cắt trên vỏ 3D
+function sectionLines() {
+  const P = st.p3, g = new THREE.Group(); for (const p of secParts()) { const v = viewById(p.view), c = C(v); if (!c.ok) continue; const Z = secZ(p, c), m = (shapedM(p, v) || p.pts.map((q) => c.toShip(q))).map((q) => [q[0], Z.to(q[1])]), x = secX(p), pos = []; for (const s of [1, -1]) for (let i = 0; i + 1 < m.length; i++) for (const q of [m[i], m[i + 1]]) { const w = toW(x, q[0] * s * 1.004, q[1]); pos.push(w.x, w.y, w.z); } const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); const l = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: p.id === st.sel ? 0xFFEB3B : 0xFF9100, transparent: true, opacity: p.id === st.sel ? 1 : 0.7, depthTest: false })); l.renderOrder = 9; l.raycast = () => {}; g.add(l); }
+  void P; return g;
+}
+// kéo điểm mặt cắt: chỉ dựng lại thân tàu
+function liveHull(d) {
+  const P = st.p3; if (!P || !P.grp) { liveSoon(); return; } if (st.tHull) return;
+  st.tHull = requestAnimationFrame(() => { st.tHull = 0; if (!st.d3 || st.d3 !== d) return; const h = hullOnly(st.model, ship()); if (!d.hid) { d.hid = true; for (const i of [0, 1]) if (P.grp.children[i]) P.grp.children[i].visible = false; } dropLive(); const g = modelGroup(THREE, { items: h.items, dims: { T: ship().T } }, { shadows: true }); P.scene.add(g); P.live = g; if (P.hl) P.hl.visible = false;
+    if (P.hd) { P.hd.traverse((o) => { if (o.userData.sec) o.visible = false; }); const l = sectionLines(); l.userData.sec = true; P.hd.children.filter((o) => o.userData.sec).forEach((o) => { P.hd.remove(o); o.traverse((z) => { if (z.geometry) z.geometry.dispose(); if (z.material) z.material.dispose(); }); }); P.hd.add(l); const H = sectionHandles(), M = P.hd.children.filter((m) => m.userData.h); if (H.length === M.length) M.forEach((m, i) => m.position.copy(H[i].w)); }
+    render3d(); });
+}
+// khung biên dạng khối tròn xoay: O gốc, A trục, U hướng bán kính (tọa độ tàu); trục đứng thì U theo hướng dễ kéo của kiểu xem
+function prFrame(f) {
+  const r = (f.rot || 0) * Math.PI / 180, e = (+f.el || 0) * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); let U = [Math.cos(e) * c, Math.cos(e) * s, -Math.sin(e)]; const A = [Math.sin(e) * c, Math.sin(e) * s, Math.cos(e)], O = [f.x, f.y, f.z];
+  if (Math.abs(e) < 0.02) { if (st.cam3 === 'front') U = [0, 1, 0]; else if (st.cam3 === 'orbit' && st.p3) { const d = new THREE.Vector3(); st.p3.cam.getWorldDirection(d); const l = Math.hypot(d.x, d.z) || 1; U = [d.x / l, d.z / l, 0]; } else U = [1, 0, 0]; }
+  return { O, A, U, R: Math.max(...f.pr.map((q) => q[0])), at: ([a, h]) => [0, 1, 2].map((k) => O[k] + U[k] * a + A[k] * h) };
+}
+// chuột → (bán kính, độ cao) trên mặt phẳng chứa trục
+function prHit(e, F) { const N = new THREE.Vector3().crossVectors(toW(...F.A).sub(toW(0, 0, 0)), toW(...F.U).sub(toW(0, 0, 0))), pl = new THREE.Plane().setFromNormalAndCoplanarPoint(N.normalize(), toW(...F.O)), o = new THREE.Vector3(); if (!ray3(e).ray.intersectPlane(pl, o)) return null; const p = fromW(o), d = p.map((v, k) => v - F.O[k]); return [d[0] * F.U[0] + d[1] * F.U[1] + d[2] * F.U[2], d[0] * F.A[0] + d[1] * F.A[1] + d[2] * F.A[2]]; }
+// ---------- bấm lần lượt các điểm trên 3D (ống, lan can, khối đùn) ----------
+function pathPoint(e) {
+  const P = st.p3, H = st.geom.hull, hit = ray3(e).intersectObjects(P.grp.children, false).find((h) => !h.object.userData.decal); let pt = hit ? fromW(hit.point) : null; const L = st.path && st.path.pts, last = L && L[L.length - 1];
+  if (!pt) { const ax = st.cam3 === 'side' ? 'y' : st.cam3 === 'front' ? 'x' : 'z'; pt = hitPlane(e, ax, last ? last['xyz'.indexOf(ax)] : ax === 'z' ? H.zTop(0) : 0); if (!pt) return null; }
+  if (st.snap.grid && hit && Math.abs(hit.face.normal.y) > 0.5) { const g = st.grid / 5; pt[0] = Math.round(pt[0] / g) * g; pt[1] = Math.round(pt[1] / g) * g; }
+  if (Math.abs(pt[1]) < 0.15) pt[1] = 0; if (e.shiftKey && last) { const k = Math.abs(pt[0] - last[0]) > Math.abs(pt[1] - last[1]) ? 1 : 0; pt[k] = last[k]; } return pt.map(r2);
+}
+function pathPreview(pt) {
+  const P = st.p3; if (!P) return; if (P.prev) { P.scene.remove(P.prev); P.prev.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); P.prev = null; }
+  if (st.path) { const L = pt ? [...st.path.pts, pt] : st.path.pts, g = new THREE.Group(), K = FIT_KINDS[st.path.kind], V = L.map((q) => toW(q[0], q[1], q[2] + 0.03)); if (K.block && V.length > 2) V.push(V[0]); const geo = new THREE.BufferGeometry().setFromPoints(V), l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x00E5FF, depthTest: false })); l.renderOrder = 12; g.add(l); for (const q of st.path.pts) { const m = new THREE.Mesh(new THREE.SphereGeometry(Math.max(0.1, P.L / 260), 10, 6), new THREE.MeshBasicMaterial({ color: 0x00E5FF, depthTest: false })); m.position.copy(toW(...q)); m.renderOrder = 13; g.add(m); } P.scene.add(g); P.prev = g; }
+  render3d();
+}
+function pathFinish() {
+  const p = st.path; if (!p) return; const K = FIT_KINDS[p.kind], pts = p.pts.filter((q, i, A) => !i || Math.hypot(q[0] - A[i - 1][0], q[1] - A[i - 1][1], q[2] - A[i - 1][2]) > 0.03); if (K.block && pts.length > 3 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 0.05) pts.pop();
+  if (pts.length < K.qv) { note('Cần ít nhất ' + K.qv + ' điểm — bấm thêm rồi Enter (Esc: thôi).'); return; }
+  st.path = null; pathPreview(); if (st.model.template) delete st.model.template;
+  if (K.block) { if (!viewById((st.model.views.find((v) => v.kind === 'side') || {}).id)) targetView('side'); const id = blockFrom(TL.ctx(), pts); if (id) st.sel = id; }
+  else { const a = pts[0], f = Object.assign(fitDefaults(p.kind, st.p3.L), { id: uid('f'), x: a[0], y: a[1], z: a[2], rot: 0 }); f.q = pts.map((q) => qLocal(f, q)); st.model.fits.push(f); st.sel = f.id; }
+  startPlace(null); applyNow(); note(K.block ? 'Đã dựng khối cao 2,4 m: kéo từng góc, hoặc chọn loại khác ở khung bên phải.' : 'Kéo từng điểm xanh dương để sửa; bấm đúp lên đường để thêm điểm, chuột phải vào điểm để bỏ.');
+}
+// đường nối các điểm nắm (biên dạng, đường đi) — chỗ để bấm đúp thêm điểm
+function fitLine(f) { const K = FIT_KINDS[f.kind] || {}, F = K.pr ? prFrame(f) : null, L = (K.pr ? f.pr.map((q) => F.at(q)) : f.q.map((q) => qShip(f, q))).map((q) => toW(...q)); if (f.closed && L.length > 2) L.push(L[0].clone()); const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(L), new THREE.LineBasicMaterial({ color: 0x82B1FF, depthTest: false, transparent: true, opacity: 0.9 })); l.renderOrder = 10; l.raycast = () => {}; l.userData.fl = true; return l; }
+// bấm đúp lên đường của chi tiết theo điểm / biên dạng: thêm một điểm vào đoạn gần nhất
+function insertPoint(e, f) {
+  const K = FIT_KINDS[f.kind] || {}, F = K.pr ? prFrame(f) : null, L = K.pr ? f.pr.map((q) => F.at(q)) : f.q.map((q) => qShip(f, q)), n = L.length, m = f.closed ? n : n - 1; let best = null, bd = 14;
+  for (let i = 0; i < m; i++) { const a = toScr(L[i]), b = toScr(L[(i + 1) % n]), dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((e.clientX - a[0]) * dx + (e.clientY - a[1]) * dy) / (dx * dx + dy * dy || 1))), d = Math.hypot(a[0] + dx * t - e.clientX, a[1] + dy * t - e.clientY); if (d < bd && t > 0.03 && t < 0.97) { bd = d; best = { i, t }; } }
+  if (!best) return false; const A = K.pr ? f.pr : f.q, a = A[best.i], b = A[(best.i + 1) % n]; A.splice(best.i + 1, 0, a.map((v, k) => Math.round((v + (b[k] - v) * best.t) * 1000) / 1000)); applyNow(); return true;
+}
+// ---------- bản vẽ (ảnh sơ đồ) hiện mờ trong 3D: nét đậm giữ lại, nền giấy trong suốt ----------
+function drawingTex(v) {
+  st.dtex = st.dtex || new Map(); const cv = st.img.get(v.id); if (!cv) return null; const k = v.id + '|' + cv.width; if (st.dtex.has(k)) return st.dtex.get(k);
+  const f = Math.min(1, 3000 / Math.max(cv.width, cv.height)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(cv.width * f)); c.height = Math.max(1, Math.round(cv.height * f)); const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(cv, 0, 0, c.width, c.height);
+  const d = g.getImageData(0, 0, c.width, c.height), D = d.data; for (let i = 0; i < D.length; i += 4) { const l = (D[i] * 0.3 + D[i + 1] * 0.59 + D[i + 2] * 0.11) / 255, a = D[i + 3] / 255 * Math.max(0, Math.min(1, (0.9 - l) / 0.5)); D[i] = 255; D[i + 1] = 214; D[i + 2] = 79; D[i + 3] = Math.round(a * 255); } g.putImageData(d, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; st.dtex.set(k, t); return t;
+}
+function drawings3d() {
+  const P = st.p3; if (!P) return; if (P.dw) { P.scene.remove(P.dw); P.dw.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); P.dw = null; }
+  const has = st.model.views.some((v) => st.img.get(v.id) && C(v).ok), bar = $('#sdDw'); if (bar) bar.style.display = has && st.mode === 'big3d' ? 'flex' : 'none'; if (!has || !st.dw || !st.geom) return;
+  const g = new THREE.Group(), H = st.geom.hull, big = st.cam3 !== 'orbit';
+  for (const kind of ['side', 'top', 'front', 'back']) {
+    if (big && kind !== st.cam3 && !(st.cam3 === 'front' && kind === 'back' && !st.model.views.some((v) => v.kind === 'front' && st.img.get(v.id)))) continue; const vs = st.model.views.filter((v) => v.kind === kind && st.img.get(v.id) && C(v).ok), v = vs.find((q) => q.id === st.active[kind]) || vs[0]; if (!v) continue; const tex = drawingTex(v), c = C(v), W = v.iw || st.img.get(v.id).width, Hh = v.ih || st.img.get(v.id).height;
+    const at = (a) => (kind === 'side' ? toW(a[0], 0, a[1]) : kind === 'top' ? toW(a[0], a[1], ship().T + 0.05) : toW(kind === 'front' ? H.xf + 1 : H.xa - 1, a[0], a[1])), q = [[0, 0], [W, 0], [W, Hh], [0, Hh]].map((z) => at(c.toShip(z))), geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(q.flatMap((w) => [w.x, w.y, w.z]), 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2)); geo.setIndex([0, 1, 2, 0, 2, 3]);
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: st.dwA, depthTest: !big, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })); m.renderOrder = 8; m.raycast = () => {}; g.add(m);
+  }
+  P.scene.add(g); P.dw = g;
+}
 // cụm nhiều món: điểm tím (xoay quanh tâm cụm), điểm xanh lá (nâng / hạ)
 function clusterHandles() {
-  const bb = st.bb3; if (!bb) return []; const cx = (bb[0] + bb[3]) / 2, cy = (bb[1] + bb[4]) / 2, R = Math.max(bb[3] - bb[0], bb[4] - bb[1]) / 2 + Math.max(0.6, st.p3.L / 70), a = (st.d3 && st.d3.cop && st.d3.cop.op === 'rot' ? st.d3.cop.deg : 0) * Math.PI / 180;
+  const bb = st.bb3; if (!bb) return []; const cx = (bb[0] + bb[3]) / 2, cy = (bb[1] + bb[4]) / 2, R = Math.max(bb[3] - bb[0], bb[4] - bb[1]) / 2 + Math.max(0.6, st.p3.L / 70), a = 0;
   return [{ cl: 'rot', cx, cy, col: 0xD500F9, w: toW(cx + Math.cos(a) * R, cy + Math.sin(a) * R, bb[2] + 0.1), plane: ['z', bb[2] + 0.1] }, { cl: 'up', cx, cy, col: 0x00E676, w: toW(cx, cy, bb[5] + 0.3) }];
 }
 // chi tiết thư viện: điểm vàng (đổi cỡ, ở đỉnh) và điểm tím (xoay, phía trước chi tiết)
 function fitHandles(f) {
   const bb = st.geom && st.geom.fitBB[f.id]; if (!bb || !isFinite(bb[0])) return []; const K = FIT_KINDS[f.kind] || {};
   // chi tiết theo điểm: mỗi điểm một điểm nắm xanh dương
+  if (K.pr && f.pr) { const F = prFrame(f); return [...f.pr.map((q, i) => ({ fit: f, op: 'pr', i, col: 0x2979FF, w: toW(...F.at(q)) })), { fit: f, op: 'rot', col: 0xD500F9, w: toW(f.x + Math.cos((f.rot || 0) * Math.PI / 180) * (F.R + 0.8), f.y + Math.sin((f.rot || 0) * Math.PI / 180) * (F.R + 0.8), f.z + 0.1), plane: ['z', f.z + 0.1] }]; }
   if (K.q && f.q) return f.q.map((q, i) => { const a = qShip(f, q); return { fit: f, op: 'q', i, col: 0x2979FF, w: toW(a[0], a[1], a[2]) }; });
   const r = (f.rot || 0) * Math.PI / 180, R = Math.max(f.l, f.w) / 2 + Math.max(0.4, st.p3.L / 90), z = f.kind === 'anchor' ? bb[2] : f.z;
   return [{ fit: f, op: 'scale', col: 0xFFD600, w: toW((bb[0] + bb[3]) / 2, (bb[1] + bb[4]) / 2, bb[5] + 0.2) }, { fit: f, op: 'rot', col: 0xD500F9, w: toW(f.x + Math.cos(r) * R, f.y + Math.sin(r) * R, z + 0.1), plane: ['z', z + 0.1] }];
@@ -1016,6 +1164,7 @@ const clampV = (v, a, b) => Math.max(a, Math.min(b, v));
 // đặt chi tiết thư viện tại chỗ bấm trên 3D
 function placeAt(e) {
   const P = st.p3, kind = st.place, K = FIT_KINDS[kind]; if (!K || !P.grp || !st.geom) return; const H = st.geom.hull;
+  if (K.path) { const p = pathPoint(e); if (!p) return; if (!st.path) st.path = { kind, pts: [] }; const l = st.path.pts[st.path.pts.length - 1]; if (!l || Math.hypot(p[0] - l[0], p[1] - l[1], p[2] - l[2]) > 0.05) st.path.pts.push(p); pathPreview(); note(st.path.pts.length + ' điểm — bấm tiếp, Enter hoặc bấm đúp để xong, Backspace bỏ điểm vừa bấm, Esc thôi.'); return; }
   const hit = ray3(e).intersectObjects(P.grp.children, false).find((h) => !h.object.userData.decal);
   let pt = hit ? fromW(hit.point) : null;
   if (K.two) {
@@ -1048,34 +1197,39 @@ function placeAt(e) {
   if (!e.shiftKey) startPlace(null); changed(); drawSel(); drawParts();
 }
 function down3(e) {
-  const P = st.p3, c = $('#sd3d'); c.setPointerCapture(e.pointerId); c.focus({ preventScroll: true }); st.d3 = { x: e.clientX, y: e.clientY, moved: false };
+  const P = st.p3, c = $('#sd3d'); c.setPointerCapture(e.pointerId); c.focus({ preventScroll: true }); st.d3 = { x: e.clientX, y: e.clientY, moved: false }; st.noCtx = false;
   if (st.place && e.button === 0) { placeAt(e); st.d3 = null; return; }
   if (st.flat3 && e.button === 0) { flatAt(e); st.d3 = null; return; }
-  if (e.button === 2 && st.mode === 'big3d' && P.hd) { const h = ray3(e).intersectObjects(P.hd.children, false)[0]; if (h && h.object.userData.h && h.object.userData.h.corner) { st.d3 = null; return; } }
+  if (e.button === 2 && st.mode === 'big3d' && P.hd) { const h = ray3(e).intersectObjects(P.hd.children, false)[0]; const o = h && h.object.userData.h; if (o && (o.corner || o.op === 'q' || o.op === 'pr')) { st.d3 = null; return; } }
   if (st.mode === 'big3d' && P.hd) { const h = ray3(e).intersectObjects(P.hd.children, false)[0]; if (h) { const hd = h.object.userData.h;
     if (hd.corner) { const sol = hd.sol, R0 = cloneR(sol.corners), p0 = hd.g.p.slice(), k = cornerSets(R0, p0, hd.g.at[0], e.altKey, symOf(sol)); st.c3sel = { gid: sol.gid, i: k.S[0][0], j: k.S[0][1] }; st.h3sel = null; st.d3.corner = Object.assign(k, { sol, gid: sol.gid, R0, start: p0, ax: cornerAxis(e), skip: new Set([...k.S, ...k.M].map(([a, b]) => a + ',' + b)), lab: hd.lab }); drawSel(); return; }
-    if (hd.cl) { const ids = st.msel.slice(); fresh(); const us = TL.units(ids); st.d3.cop = { op: hd.cl, us, ids, snap: snapshot(us), cx: hd.cx, cy: hd.cy, top: st.bb3[5] + 0.3, deg: 0 }; return; }
+    if (hd.cl) { const ids = st.msel.slice(); fresh(); const us = TL.units(ids); st.d3.cop = { op: hd.cl, us, ids, cx: hd.cx, cy: hd.cy, top: st.bb3[5] + 0.3, z0: st.bb3[2] + 0.1, deg: 0 }; return; }
+    if (hd.fit && hd.op === 'pr') { st.d3.fitp = { f: hd.fit, i: hd.i, F: prFrame(hd.fit) }; return; }
     if (hd.fit && hd.op === 'q') { const a = qShip(hd.fit, hd.fit.q[hd.i]); st.d3.fitq = { f: hd.fit, i: hd.i, start: a, ax: cornerAxis(e) }; return; }
     if (hd.fit) { const bb = st.geom.fitBB[hd.fit.id]; st.d3.fitop = { f: hd.fit, op: hd.op, top0: bb[5] - hd.fit.z, o: { l: hd.fit.l, w: hd.fit.w, h: hd.fit.h, bl: hd.fit.bl } }; return; }
     if (hd.auto) { const np = autoToPart(hd.auto, hd.vk); hd.p = np; hd.v = viewById(np.view); delete hd.auto; st.sel = np.id; }
+    if (hd.sec && hd.p.id !== st.sel) st.sel = hd.p.id;
     st.h3sel = { pid: hd.p.id, k: hd.k }; st.d3.handle = hd; st.d3.start = fromW(hd.w); drawSel(); return; } }
+  if (e.button === 2 || e.button === 1) { st.d3.pan = true; return; } // chuột phải / giữa: dời khung nhìn
   const pa = partAt3(e);
   if (st.mode === 'big3d' && e.button === 0) {
     if ((e.ctrlKey || e.metaKey) && pa) { st.d3 = null; fresh(); TL.toggle(pa.id); drawSel(); drawParts(); paint(); return; }
     // bấm món thuộc cụm: chọn cả cụm (Alt: riêng món đó); kéo món đang chọn trong nhóm: cả nhóm đi theo
     const u = pa && !e.altKey ? TL.units([pa.id])[0] : null, cl = u && !st.msel.includes(u.id) ? clusterOf(st.model, u.id) : null;
     if (cl && u.id !== st.sel) { TL.select(cl.ids); drawSel(); drawParts(); paint(); }
-    if (u && st.msel.includes(u.id)) { fresh(); const us = TL.units(st.msel), ax = st.cam3 === 'side' ? 'y' : st.cam3 === 'front' ? 'x' : 'z'; st.d3.cop = { op: 'move', us, ids: st.msel.slice(), snap: snapshot(us), ax, val: pa.point['xyz'.indexOf(ax)], start: pa.point }; return; }
+    if (u && st.msel.includes(u.id)) { fresh(); const us = TL.units(st.msel), ax = st.cam3 === 'side' ? 'y' : st.cam3 === 'front' ? 'x' : 'z'; st.d3.cop = { op: 'move', us, ids: st.msel.slice(), ax, val: pa.point['xyz'.indexOf(ax)], start: pa.point }; return; }
     // Shift + kéo ngoài khối đang chọn: khung chọn nhiều món
     if (e.shiftKey && !(pa && st.sel && linksOf(st.sel).includes(pa.id)) && !(pa && fitOf(pa.id) && pa.id === st.sel)) { st.d3.marq = { x: e.clientX, y: e.clientY }; return; }
   }
   if (st.mode === 'big3d' && pa && fitOf(pa.id)) { const f = fitOf(pa.id); if (st.sel !== f.id) { st.sel = f.id; st.h3sel = null; drawSel(); drawParts(); } st.d3.fitmove = { f, start: pa.point, o: { x: f.x, y: f.y, z: f.z } }; return; }
+  // Shift + kéo khối đang chọn: dời cả khối
+  if (st.mode === 'big3d' && e.shiftKey && pa && st.sel && linksOf(st.sel).includes(pa.id)) { fresh(); const us = TL.units([st.sel]); if (us.length) { const ax = st.cam3 === 'side' ? 'y' : st.cam3 === 'front' ? 'x' : 'z'; st.d3.cop = { op: 'move', us, ids: [us[0].id], ax, val: pa.point['xyz'.indexOf(ax)], start: pa.point, sh: true }; return; } }
   if (st.mode === 'big3d' && e.shiftKey && pa && st.sel && (st.geom.links[st.sel] || [st.sel]).includes(pa.id)) { const ax = st.cam3 === 'side' ? 'y' : st.cam3 === 'front' ? 'x' : 'z', val = ax === 'y' ? pa.point[1] : ax === 'x' ? pa.point[0] : pa.point[2]; st.d3.group = { c3: (() => { const so = solidFor(st.geom.links[st.sel] || [st.sel]), cp = so && so.corners && c3Part(so); return cp ? { sol: so, R0: c3Rings(cp.c3, ship()) } : null; })(), ax, val, start: pa.point, ids: st.geom.links[st.sel] || [st.sel], orig: new Map((st.geom.links[st.sel] || [st.sel]).map((id) => { const p = st.model.parts.find((q) => q.id === id); return [id, p.pts.map((q) => q.slice())]; })) }; return; }
   st.d3.pick = pa;
 }
 const liveSoon = () => { st.edited = true; if (!st.tq) st.tq = setTimeout(() => { st.tq = null; liveRebuild(); }, 70); };
 function move3(e) {
-  const P = st.p3, d = st.d3; if (!d) return; const dx = e.clientX - d.x, dy = e.clientY - d.y; if (Math.hypot(dx, dy) > 3) d.moved = true;
+  const P = st.p3, d = st.d3; if (!d) { if (st.path && st.geom) { const p = pathPoint(e); if (p) { pathPreview(p); const l = st.path.pts[st.path.pts.length - 1]; if (l) $('#sdPos').textContent = `Đoạn ${fmt(Math.hypot(p[0] - l[0], p[1] - l[1], p[2] - l[2]), 2)} m · x = ${fmt(p[0], 2)} · y = ${fmt(p[1], 2)} · z = ${fmt(p[2], 2)} m`; } } return; } const dx = e.clientX - d.x, dy = e.clientY - d.y; if (Math.hypot(dx, dy) > 3) d.moved = true;
   if (d.corner) {
     if (!d.moved) return; const k = d.corner, a = hitPlane(e, 'xyz'[k.ax], k.start[k.ax]); if (!a) return;
     let q = a.slice(); q[k.ax] = k.start[k.ax]; const gs = st.snap.grid ? st.grid / 5 : 0.01;
@@ -1092,28 +1246,32 @@ function move3(e) {
     const s0 = h.kind === 'side' ? [d.start[0], d.start[2]] : h.kind === 'top' ? [d.start[0], d.start[1]] : [d.start[1], d.start[2]];
     if (e.shiftKey) { if (Math.abs(m[0] - s0[0]) > Math.abs(m[1] - s0[1])) m[1] = s0[1]; else m[0] = s0[0]; }
     else m = snapM(h.kind, m, null, false, h.p, Math.max(0.05, st.grid * 0.6)).a;
+    // điểm mặt cắt: mạn bên kia theo; điểm ở sống đáy giữ trên đường tâm
+    if (h.sec) { const y0 = c.toShip(h.p.pts[h.k])[0]; { const Z = h.Z || (h.Z = secZ(h.p, c)), z0 = c.toShip(h.p.pts[h.k])[1]; h.end = h.end === undefined ? Math.abs(z0 - Z.a) < 1e-3 || Math.abs(z0 - Z.b) < 1e-3 : h.end; m[1] = h.end ? z0 : clampV(Z.from(m[1]), Z.a + 0.02, Z.b - 0.02); } // ky và mép boong: độ cao theo hình mạn, chỉ dời ngang
+      if (Math.abs(d.start[1]) < 0.02) m[0] = 0; else m[0] = Math.max(0, m[0] * h.sg * Math.sign(y0 || 1)) * Math.sign(y0 || 1); h.p.pts[h.k] = c.toPx(m); st.ver++; st.edited = true; $('#sdPos').textContent = `Sườn cách lái ${fmt(secX(h.p) + ship().L / 2, 1)} m: rộng nửa mạn ${fmt(Math.abs(m[0]), 2)} · cao ${fmt(m[1], 2)} m`; liveHull(d); return; }
     h.p.pts[h.k] = c.toPx(m); st.ver++; liveSoon();
     return;
   }
   if (d.marq) { if (!d.moved) return; marqBox(d.marq, e); return; }
   if (d.cop) {
-    const k = d.cop; if (!d.moved) return; restore(k.snap); st.ver++; const cx = TL.ctx();
-    if (k.op === 'move') { const a = hitPlane(e, k.ax, k.val); if (a) { const gs = st.snap.grid ? st.grid / 5 : 0.01, D = [0, 1, 2].map((i) => ('xyz'[i] === k.ax ? 0 : Math.round((a[i] - k.start[i]) / gs) * gs)); if (e.shiftKey) { const o = [0, 1, 2].filter((i) => 'xyz'[i] !== k.ax); if (Math.abs(D[o[0]]) > Math.abs(D[o[1]])) D[o[1]] = 0; else D[o[0]] = 0; } moveUnits(cx, k.us, D); $('#sdPos').textContent = `Dời cụm: dọc ${fmt(D[0], 2)} · ngang ${fmt(D[1], 2)} · cao ${fmt(D[2], 2)} m`; } }
-    else if (k.op === 'up') { const a = hitVert(e, k.cx, k.cy); if (a) { const gs = st.snap.grid ? st.grid / 5 : 0.01, dz = Math.round((a[2] - k.top) / gs) * gs; moveUnits(cx, k.us, [0, 0, dz]); $('#sdPos').textContent = `Nâng / hạ cụm: ${fmt(dz, 2)} m`; } }
-    else { const a = hitPlane(e, 'z', st.bb3 ? st.bb3[2] + 0.1 : 0); if (a) { let g = Math.atan2(a[1] - k.cy, a[0] - k.cx) * 180 / Math.PI; if (!e.shiftKey) g = Math.round(g / 5) * 5; k.deg = g; rotateUnits(cx, k.us, g, k.cx, k.cy); $('#sdPos').textContent = `Xoay cụm: ${fmt(g, 0)}°`; } }
-    liveSoon(); return;
+    const k = d.cop; if (!d.moved) return; if (!k.on) { k.on = true; ghostStart(TL.members(k.ids)); } const gs = st.snap.grid ? st.grid / 5 : 0.01;
+    if (k.op === 'move') { const a = hitPlane(e, k.ax, k.val); if (!a) return; const D = [0, 1, 2].map((i) => ('xyz'[i] === k.ax ? 0 : Math.round((a[i] - k.start[i]) / gs) * gs)); if (e.shiftKey && !k.sh) { const o = [0, 1, 2].filter((i) => 'xyz'[i] !== k.ax); if (Math.abs(D[o[0]]) > Math.abs(D[o[1]])) D[o[1]] = 0; else D[o[0]] = 0; } k.D = D; ghostMove(D); $('#sdPos').textContent = `Dời: dọc ${fmt(D[0], 2)} · ngang ${fmt(D[1], 2)} · cao ${fmt(D[2], 2)} m`; }
+    else if (k.op === 'up') { const a = hitVert(e, k.cx, k.cy); if (!a) return; k.D = [0, 0, Math.round((a[2] - k.top) / gs) * gs]; ghostMove(k.D); $('#sdPos').textContent = `Nâng / hạ: ${fmt(k.D[2], 2)} m`; }
+    else { const a = hitPlane(e, 'z', k.z0); if (!a) return; let g = Math.atan2(a[1] - k.cy, a[0] - k.cx) * 180 / Math.PI; if (!e.shiftKey) g = Math.round(g / 5) * 5; k.deg = g; ghostMove(null, g || 1e-6, k.cx, k.cy); $('#sdPos').textContent = `Xoay: ${fmt(g, 0)}°`; }
+    return;
   }
+  if (d.fitp) { if (!d.moved) return; const k = d.fitp, a = prHit(e, k.F); if (!a) return; const gs = st.snap.grid ? st.grid / 10 : 0.01; a[0] = Math.max(0, Math.round(a[0] / gs) * gs); a[1] = Math.round(a[1] / gs) * gs; if (a[0] < 0.06) a[0] = 0; k.f.pr[k.i] = a.map(r2); $('#sdPos').textContent = `Điểm ${k.i + 1}: bán kính ${fmt(a[0], 2)} · cao ${fmt(a[1], 2)} m`; st.ver++; st.edited = true; liveFit(k.f, k); return; }
   if (d.fitq) {
     if (!d.moved) return; const k = d.fitq; let a = null;
     if (e.ctrlKey) { const h = ray3(e).intersectObjects(st.p3.grp.children, false).find((z) => !z.object.userData.decal && !(st.geom.ranges[k.f.id] || []).some((r) => r.it === st.p3.grp.children.indexOf(z.object) && origFace(z.object, z.faceIndex) >= r.t0 && origFace(z.object, z.faceIndex) < r.t1)); if (h) a = fromW(h.point); }
     if (!a) { a = hitPlane(e, 'xyz'[k.ax], k.start[k.ax]); if (!a) return; const gs = st.snap.grid ? st.grid / 5 : 0.01; for (let i = 0; i < 3; i++) a[i] = i === k.ax ? k.start[i] : k.start[i] + Math.round((a[i] - k.start[i]) / gs) * gs; if (e.shiftKey) { const o = [0, 1, 2].filter((i) => i !== k.ax); if (Math.abs(a[o[0]] - k.start[o[0]]) > Math.abs(a[o[1]] - k.start[o[1]])) a[o[1]] = k.start[o[1]]; else a[o[0]] = k.start[o[0]]; } }
-    k.f.q[k.i] = qLocal(k.f, a); $('#sdPos').textContent = `Điểm: x = ${fmt(a[0], 2)} · y = ${fmt(a[1], 2)} · z = ${fmt(a[2], 2)} m`; liveSoon(); return;
+    k.f.q[k.i] = qLocal(k.f, a); $('#sdPos').textContent = `Điểm: x = ${fmt(a[0], 2)} · y = ${fmt(a[1], 2)} · z = ${fmt(a[2], 2)} m`; st.ver++; st.edited = true; liveFit(k.f, k); return;
   }
   if (d.fitop) {
     const f = d.fitop.f;
     if (d.fitop.op === 'rot') { const a = hitPlane(e, 'z', d.fitop.f.z + 0.1); if (!a) return; let ang = Math.atan2(a[1] - f.y, a[0] - f.x) * 180 / Math.PI; if (!e.shiftKey) ang = Math.round(ang / 5) * 5; f.rot = r2(ang); }
     else { const a = hitVert(e, f.x, f.y); if (!a) return; const k = clampV((a[2] - f.z) / Math.max(0.05, d.fitop.top0), 0.15, 10), o = d.fitop.o; f.l = r2(o.l * k); f.w = r2(o.w * k); f.h = r2(o.h * k); if (o.bl) f.bl = r2(o.bl * k); }
-    liveSoon(); return;
+    st.ver++; st.edited = true; liveFit(f, d.fitop); return;
   }
   if (d.fitmove) {
     if (!d.moved) return; const f = d.fitmove.f, K = FIT_KINDS[f.kind] || {}, H = st.geom.hull, o = d.fitmove;
@@ -1122,7 +1280,7 @@ function move3(e) {
     else if (st.cam3 === 'side') { const a = hitPlane(e, 'y', o.start[1]); if (!a) return; f.x = r2(o.o.x + a[0] - o.start[0]); f.z = r2(o.o.z + a[2] - o.start[2]); }
     else if (st.cam3 === 'front') { const a = hitPlane(e, 'x', o.start[0]); if (!a) return; f.y = r2(o.o.y + a[1] - o.start[1]); f.z = r2(o.o.z + a[2] - o.start[2]); }
     else { const a = hitPlane(e, 'z', o.start[2]); if (!a) return; f.x = r2(o.o.x + a[0] - o.start[0]); f.y = r2(o.o.y + a[1] - o.start[1]); if (Math.abs(f.y) < 0.12 && !K.q) f.y = 0; const z = K.q || K.under || K.free ? null : surfaceZ(f.x, f.y, f.id); if (z !== null) f.z = r2(z); }
-    liveSoon(); return;
+    if (!o.on) { o.on = true; ghostStart([f.id]); } ghostMove([f.x - o.o.x, f.y - o.o.y, f.z - o.o.z]); st.ver++; st.edited = true; return;
   }
   if (d.group) {
     const g = d.group, a = hitPlane(e, g.ax, g.val); if (!a) return; const gs = st.grid; let D = [a[0] - g.start[0], a[1] - g.start[1], a[2] - g.start[2]].map((v) => Math.round(v / gs) * gs);
@@ -1133,7 +1291,8 @@ function move3(e) {
     return;
   }
   if (!d.moved) return;
-  if (st.cam3 === 'orbit') { P.yaw -= (e.clientX - d.x) * 0.01; P.pitch = Math.max(-0.2, Math.min(1.45, P.pitch + (e.clientY - d.y) * 0.008)); }
+  if (st.cam3 === 'orbit' && d.pan) { d.panned = true; const k = P.L * 1.25 * P.dist * 2 * Math.tan(P.cam.fov * Math.PI / 360) / $('#sd3d').clientHeight, m = P.cam.matrixWorld.elements, ax = (e.clientX - d.x) * k, ay = (e.clientY - d.y) * k; P.ox += -m[0] * ax + m[4] * ay; P.oy += -m[1] * ax + m[5] * ay; P.ow = (P.ow || 0) - m[2] * ax + m[6] * ay; const l = P.L * 0.8; P.ow = clampV(P.ow, -l, l); P.ox = clampV(P.ox, -l, l); P.oy = clampV(P.oy, -10, l / 2); }
+  else if (st.cam3 === 'orbit') { P.yaw -= (e.clientX - d.x) * 0.01; P.pitch = Math.max(-0.2, Math.min(1.45, P.pitch + (e.clientY - d.y) * 0.008)); }
   else { const c = $('#sd3d'), k = (P.L * 0.68 / P.oz) / c.clientHeight; P.ox -= (e.clientX - d.x) * k; P.oy += (e.clientY - d.y) * k; }
   d.x = e.clientX; d.y = e.clientY; render3d();
 }
@@ -1150,16 +1309,19 @@ function marqSelect(m, e) {
 }
 function up3(e) {
   const d = st.d3; st.d3 = null; if (!d) return;
+  if (d.pan) { st.noCtx = !!d.moved; return; }
   if (d.corner) { st.liveSol = null; if (d.moved) { clearTimeout(st.tq); st.tq = null; syncViews(d.corner.sol); changed(); clearTimeout(st.t3); rebuild3d(); } return; }
   if (d.marq) { marqBox(null); if (d.moved) marqSelect(d.marq, e); else { const pa = partAt3(e); st.sel = pa ? pa.id : null; drawSel(); drawParts(); paint(); } return; }
-  if (d.cop) { if (d.moved) { clearTimeout(st.tq); st.tq = null; applyNow(); } return; }
-  if (d.fitq) { if (d.moved) { clearTimeout(st.tq); st.tq = null; changed(); drawSel(); } return; }
+  if (d.cop) { const k = d.cop; if (k.on) { fresh(); if (k.D) moveUnits(TL.ctx(), k.us, k.D); else if (k.deg) { const bad = rotateUnits(TL.ctx(), k.us, k.deg, k.cx, k.cy); if (bad.length) note(bad.length + ' món trong nhóm không xoay được (nét cũ chỉ có hình mạn).'); } if (st.model.template) delete st.model.template; applyNow(); } return; }
+  if (d.fitq || d.fitp) { if (d.moved) { clearTimeout(st.tq); st.tq = null; changed(); drawSel(); } return; }
   if (d.handle || d.group || d.fitop || (d.fitmove && d.moved)) { clearTimeout(st.tq); st.tq = null; changed(); if (d.fitop || d.fitmove) drawSel(); return; }
   if (d.fitmove) return;
   if (!d.moved) { const pa = d.pick; st.sel = pa ? pa.id : null; st.h3sel = null; drawSel(); drawParts(); paint(); }
 }
 // bấm đúp lên cạnh khối đang chọn: thêm một điểm vào nét gần nhất (ưu tiên hình chiếu đang xem thẳng)
 function dbl3(e) {
+  if (st.path) { pathFinish(); return; }
+  if (st.mode === 'big3d' && !st.place) { const f = fitOf(st.sel), K = f && FIT_KINDS[f.kind]; if (K && (K.qv || K.pr) && insertPoint(e, f)) return; }
   if (st.mode !== 'big3d' || !st.sel || !st.geom || st.place || e.ctrlKey || e.altKey) return; const ids = st.geom.links[st.sel] || [st.sel], solc = solidFor(ids); if (solc && solc.corners) { dblCorner(e, solc); return; } const pa = partAt3(e); if (!pa || !ids.includes(pa.id)) return;
   // nét nhận điểm: xem thẳng → nét của hình đang xem; xem xoay → theo mặt được bấm (vách mạn → hình mạn, nóc → mặt boong, vách trước / sau → hình mũi / lái)
   const pt = pa.point, hit = ray3(e).intersectObjects(st.p3.grp.children, false)[0], nn = hit && hit.face ? hit.face.normal : null;
@@ -1175,7 +1337,7 @@ function dbl3(e) {
   if (best && best.d < Math.max(0.6, st.p3.L / 60)) { best.p.pts.splice(best.k + 1, 0, best.c.toPx(best.P)); st.sel = best.p.id; st.h3sel = { pid: best.p.id, k: best.k + 1 }; if (best.p.sharp) best.p.sharp = best.p.sharp.map((i) => (i > best.k ? i + 1 : i)); changed(); drawSel(); }
 }
 // thay nhóm 3D của tàu trong khung xem
-function setGroup(geom, ao) { const P = st.p3; if (!P) return; if (P.live) { P.scene.remove(P.live); P.live.geometry.dispose(); P.live.material.dispose(); P.live = null; } if (P.grp) { P.scene.remove(P.grp); if (P.grp.userData.aoTex) P.grp.userData.aoTex.dispose(); P.grp.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } }); } P.grp = modelGroup(THREE, geom, { shadows: true }); clearTimeout(st.tao); if (ao) { const grp = P.grp, go = () => { if (!st || !st.p3 || st.p3.grp !== grp) return; if (st.d3) { st.tao = setTimeout(go, 500); return; } st.tAO = applyAO(THREE, grp, geom.dims.L); render3d(); }; st.tao = setTimeout(go, 700); } P.scene.add(P.grp); }
+function setGroup(geom, ao) { const P = st.p3; if (!P) return; dropLive(); if (P.grp) { P.scene.remove(P.grp); if (P.grp.userData.aoTex) P.grp.userData.aoTex.dispose(); P.grp.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } }); } P.grp = modelGroup(THREE, geom, { shadows: true }); clearTimeout(st.tao); if (ao) { const grp = P.grp, go = () => { if (!st || !st.p3 || st.p3.grp !== grp) return; if (st.d3) { st.tao = setTimeout(go, 500); return; } st.tAO = applyAO(THREE, grp, geom.dims.L); render3d(); }; st.tao = setTimeout(go, 700); } P.scene.add(P.grp); }
 // dựng lại nhanh khi đang kéo (không ghi lịch sử)
 function liveRebuild() { const t0 = performance.now(); let geom; try { geom = buildModel(st.model, ship()); } catch (e) { return; } st.geom = geom; st.geomVer = st.ver; if (st.p3) { setGroup(geom); build3dExtras(); } paint(); st.tFull = performance.now() - t0; }
 
@@ -1209,4 +1371,4 @@ async function importFile(f) {
 // cho kiểm thử tự động
 export const shipDrawTest = { st: () => st, rebuild: () => { refreshAll(); rebuild3d(); }, atH, layout: () => st && st.lay, S2s: (P) => S2s(P), m2s: (k, a) => m2s(k, a), mode: (m) => setMode(m), undo: (d) => undo(d),
   // vị trí màn hình (so với khung 3D) của một điểm tàu
-  w2s: (x, y, z) => { const v = toW(x, y, z).project(cam3()), c = $('#sd3d').getBoundingClientRect(); return [(v.x + 1) / 2 * c.width, (1 - v.y) / 2 * c.height]; }, handles: () => (st.h3 || []).map((h) => ({ pid: h.p ? h.p.id : null, auto: !!h.auto, fit: h.fit ? h.op : null, k: h.k, kind: h.kind, corner: h.corner ? h.lab : null, w: fromW(h.w) })), cam: (k) => { st.cam3 = k; drawBar3(); render3d(); }, fd: (k) => fitDefaults(k, 60), sel: (id) => { st.sel = id; st.c3sel = null; drawSel(); drawParts(); paint(); }, solids: () => (st.geom.solids || []).map((q) => ({ gid: q.gid, ids: q.ids, c3: q.c3, n: q.corners ? q.corners[0].length : 0, m: q.corners ? q.corners.length : 0, corners: q.corners })), place: (k) => startPlace(k), tools: () => TL, msel: () => st.msel.slice(), apply: () => applyNow(), pick3: (cx, cy) => { const r = partAt3({ clientX: cx, clientY: cy }); return r ? { id: r.id, point: r.point } : null; } };
+  w2s: (x, y, z) => { const v = toW(x, y, z).project(cam3()), c = $('#sd3d').getBoundingClientRect(); return [(v.x + 1) / 2 * c.width, (1 - v.y) / 2 * c.height]; }, handles: () => (st.h3 || []).map((h) => ({ pid: h.p ? h.p.id : null, auto: !!h.auto, fit: h.fit ? h.op : null, k: h.k, kind: h.kind, corner: h.corner ? h.lab : null, w: fromW(h.w) })), cam: (k) => { st.cam3 = k; drawBar3(); drawings3d(); build3dExtras(); render3d(); }, fd: (k) => fitDefaults(k, 60), sel: (id) => { st.sel = id; st.c3sel = null; drawSel(); drawParts(); paint(); }, solids: () => (st.geom.solids || []).map((q) => ({ gid: q.gid, ids: q.ids, c3: q.c3, n: q.corners ? q.corners[0].length : 0, m: q.corners ? q.corners.length : 0, corners: q.corners })), place: (k) => startPlace(k), tools: () => TL, msel: () => st.msel.slice(), apply: () => applyNow(), pick3: (cx, cy) => { const r = partAt3({ clientX: cx, clientY: cy }); return r ? { id: r.id, point: r.point } : null; } };

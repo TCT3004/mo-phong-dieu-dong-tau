@@ -61,6 +61,14 @@ export const KINDS2 = {
   pinrail: { g: G7, name: 'Giá buộc dây có chốt', l: 5.5, w: 0.15, h: 1.3, pf: [N('Số chốt', 10)] },
   turnbuckle: { g: G7, name: 'Tăng đơ dây chằng', l: 0.2, w: 0.2, h: 2.7, pf: [N('Số chiếc', 1), ['gap', 'Cách nhau (m)', 2, 0.85]], tip: 'Đặt cả dãy dọc theo chiều xoay bằng «Số chiếc»' }
 };
+// chi tiết người dùng tự vẽ trên 3D (nhóm «Tự vẽ»): qv = số điểm tối thiểu, điểm thêm / bớt được; pr = biên dạng [[bán kính, độ cao]…] của khối tròn xoay;
+// sw: ô chọn có / không; path: đặt bằng cách bấm lần lượt các điểm; block: bấm đường bao rồi thành khối góc 3D
+export const KINDS3 = {
+  revolve: { g: 'Tự vẽ', name: 'Khối tròn xoay', l: 1.6, w: 1.6, h: 2, dims: '', pr: [[0.6, 0], [0.6, 0.3], [0.45, 0.4], [0.45, 1.2], [0.8, 1.35], [0.7, 1.75], [0.4, 1.95], [0, 2]], pf: [['el', 'Ngả trục (°)', 0, 0]], sw: [['soft', 'Biên dạng cong mềm']], tip: 'Đặt xong kéo các điểm biên dạng trên 3D (xem Mạn cho dễ); bấm đúp lên đường biên để thêm điểm, chuột phải vào điểm để bỏ' },
+  pipe: { g: 'Tự vẽ', name: 'Ống / dây theo điểm', l: 1, w: 1, h: 1, dims: '', path: true, qv: 2, q: [[0, 0, 0], [3, 0, 0]], free: true, pf: [['d', 'Đường kính (m)', 3, 0.08], ['sag', 'Độ võng (m)', 2, 0]], sw: [['soft', 'Uốn mềm qua các điểm']], tip: 'Bấm lần lượt các điểm trên tàu, Enter hoặc bấm đúp để xong; độ võng cho dây treo' },
+  railp: { g: 'Tự vẽ', name: 'Lan can theo đường bấm', l: 1, w: 1, h: 1, dims: 'h', path: true, qv: 2, q: [[0, 0, 0], [3, 0, 0]], free: true, pf: [['n', 'Số thanh ngang', 0, 2], ['gap', 'Cách cột (m)', 2, 1.5], ['d', 'Đường kính (m)', 3, 0.05]], sw: [['closed', 'Khép kín'], ['net', 'Căng lưới']], tip: 'Bấm lần lượt các điểm chân lan can trên boong / nóc, Enter hoặc bấm đúp để xong' },
+  extrude: { g: 'Tự vẽ', name: 'Khối đùn theo đường bao', l: 1, w: 1, h: 2.4, path: true, qv: 3, block: true, tip: 'Bấm các góc đáy khối trên boong / nóc, Enter hoặc bấm đúp để khép; app dựng khối cao 2,4 m, sửa từng góc như khối thượng tầng' }
+};
 const R = Math.PI / 180, cl = (v, a, b) => Math.max(a, Math.min(b, v)), V = (f, k, d) => (f[k] === undefined || f[k] === '' || !isFinite(+f[k]) ? d : +f[k]);
 const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 // phần quay: bộ gom riêng có tâm quay (0, 0, zp); trả hàm lấy bộ gom theo phép ngóc
@@ -282,6 +290,24 @@ export const B2 = {
   },
   pinrail(K, f) { const l = f.l, w = f.w, h = f.h, A = K('wood'), zb = h * 0.66, n = cl(Math.round(V(f, 'n', 10)), 1, 60), m = Math.max(2, Math.round(l / 1.6) + 1); box(A, 0, 0, zb, l, Math.max(w, 0.1), 0.13); for (let i = 0; i < m; i++) { const u = -l * 0.42 + l * 0.84 * i / (m - 1); cyl(A, [u, 0, 0], [u, 0, zb], 0.065, 0.06, 10); } for (let i = 0; i < n; i++) { const u = -l * 0.48 + (n > 1 ? l * 0.96 * i / (n - 1) : l * 0.48); lathe(A, [u, 0, zb - h * 0.26], [0, 0, 1], [[0.02, 0], [0.03, h * 0.02], [0.03, h * 0.36], [0.055, h * 0.42], [0.05, h * 0.56], [0.02, h * 0.6]], 10); } },
   turnbuckle(K, f) { const h = f.h, r = Math.min(f.l, f.w) / 2, n = cl(Math.round(V(f, 'n', 1)), 1, 30), g = V(f, 'gap', 0.85), W = K('white'); for (let i = 0; i < n; i++) { const u = (i - (n - 1) / 2) * g; lathe(W, [u, 0, 0], [0, 0, 1], [[r, 0], [r, 0.04], [r * 0.5, 0.06], [r * 0.42, h * 0.1], [r * 0.62, h * 0.12], [r * 0.62, h * 0.38], [r * 0.4, h * 0.4], [r * 0.34, h * 0.6]], 12); cyl(K('dark'), [u, 0, h * 0.6], [u, 0, h], 0.025, 0.025, 6); } }
+};
+// điểm trên đường: uốn mềm (Catmull–Rom) hoặc võng (parabol từng nhịp)
+function pathPts(q, soft, sag) {
+  if (soft && q.length > 2) { const o = []; for (let i = 0; i + 1 < q.length; i++) { const a = q[Math.max(0, i - 1)], b = q[i], c = q[i + 1], d = q[Math.min(q.length - 1, i + 2)]; for (let k = 0; k < 8; k++) { const t = k / 8, t2 = t * t, t3 = t2 * t; o.push([0, 1, 2].map((j) => 0.5 * (2 * b[j] + (c[j] - a[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t2 + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t3))); } } o.push(q[q.length - 1]); q = o; }
+  if (sag > 0) { const o = []; for (let i = 0; i + 1 < q.length; i++) for (let k = 0; k < 10; k++) { const p = mix(q[i], q[i + 1], k / 10); p[2] -= 4 * sag * (k / 10) * (1 - k / 10); o.push(p); } o.push(q[q.length - 1]); q = o; }
+  return q;
+}
+export const B3 = {
+  revolve(K, f) {
+    let pr = (Array.isArray(f.pr) && f.pr.length > 1 ? f.pr : KINDS3.revolve.pr).map(([a, b]) => [Math.max(0.004, a), b]); if (f.soft && pr.length > 2) pr = pathPts(pr.map(([a, b]) => [a, 0, b]), true, 0).map((p) => [Math.max(0.004, p[0]), p[2]]);
+    // sắp theo hướng đi lên: biên dạng vẽ từ trên xuống thì đảo lại (mặt hướng ra ngoài)
+    let A = 0; for (let i = 0; i + 1 < pr.length; i++) A += (pr[i + 1][1] - pr[i][1]) * (pr[i][0] + pr[i + 1][0]); if (A < 0) pr = pr.slice().reverse(); lathe(K('super', { el: -V(f, 'el', 0) }), [0, 0, 0], [0, 0, 1], pr, 32);
+  },
+  pipe(K, f) { const d = Math.max(0.01, V(f, 'd', 0.08)) / 2, q = pathPts(f.q, f.soft, V(f, 'sag', 0)), A = K('dark'), n = d > 0.06 ? 14 : d > 0.025 ? 8 : 5; for (let i = 0; i + 1 < q.length; i++) cyl(A, q[i], q[i + 1], d, d, n); if (d > 0.03) for (let i = 1; i + 1 < q.length; i++) ellipsoid(A, q[i], d * 1.02, d * 1.02, d * 1.02, 10, 6); },
+  railp(K, f) {
+    const q = f.closed && f.q.length > 2 ? [...f.q, f.q[0]] : f.q, r = Math.max(0.01, V(f, 'd', 0.05)) / 2, h = f.h, W = K('white'), n = cl(Math.round(V(f, 'n', 2)), 1, 8), st = Math.max(0.3, V(f, 'gap', 1.5)); rail(W, q, h, n, st, r * 0.85);
+    if (f.net) { const N = K('cgrey'); for (let i = 0; i + 1 < q.length; i++) { const L = Math.hypot(q[i + 1][0] - q[i][0], q[i + 1][1] - q[i][1]), m = Math.max(1, Math.min(120, Math.round(L / 0.22))); for (let k = 0; k < m; k++) { const a = mix(q[i], q[i + 1], k / m), b = mix(q[i], q[i + 1], (k + 1) / m); for (const [z0, z1] of [[0.06, h - 0.04], [h - 0.04, 0.06]]) cyl(N, [a[0], a[1], a[2] + z0], [b[0], b[1], b[2] + z1], 0.007, 0.007, 3); } } }
+  }
 };
 // xà ngang + buồm vuông n tầng (furled: buồm cuộn trên xà); xà dưới cùng rộng w, trên cùng 0,61 w
 function squares(K, f, furled) {

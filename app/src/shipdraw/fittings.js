@@ -7,7 +7,7 @@
 // Hệ riêng khi dựng: u về trước, v sang phải, w lên từ điểm đặt.
 // 52 chi tiết thêm ở `fittings2.js`; chi tiết người dùng tự ghép («Lưu vào thư viện», kind = `my:<id>`) đăng ký bằng `registerLib`.
 import { Acc, TAcc, xform, newBB, box, cyl, tubeV, ellipsoid, loftRings } from './prims.js';
-import { KINDS2, B2 } from './fittings2.js';
+import { KINDS2, B2, KINDS3, B3 } from './fittings2.js';
 import { buildCornerSolid } from './corners.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -63,21 +63,21 @@ export const FIT_KINDS = {
   mg127: { g: 'Vũ khí', name: 'Súng 12,7mm', l: 1.6, w: 0.6, h: 1.45, bl: 1.07, el: 0, n: 1, tip: 'Súng máy trên trụ, có tấm chắn nhỏ, hộp đạn. n = 2: hai khẩu. Xoay = hướng nòng, el = góc ngóc' },
   mg145: { g: 'Vũ khí', name: 'Súng 14,5mm', l: 2.8, w: 0.87, h: 1.6, bl: 1.35, el: 0, n: 1, tip: 'Súng máy trên trụ, nòng có ống tản nhiệt, tấm chắn, hộp đạn. n = 2: hai khẩu cạnh nhau. Xoay = hướng nòng, el = góc ngóc' }
 };
-Object.assign(FIT_KINDS, KINDS2);
+Object.assign(FIT_KINDS, KINDS3, KINDS2);
 // ô nhập riêng của các loại có sẵn từ trước (giao diện dùng chung `pf` với loại mới)
 const BARREL = (n) => [['el', 'Góc ngóc (°)', 0, 0], ['bl', 'Dài nòng (m)', 2, 0], ...(n ? [['n', 'Số khẩu', 0, 1]] : [])];
 Object.entries({ turret: [['n', 'Số nòng', 0, 1], ['bl', 'Dài nòng (m)', 2, 4]], launcher: [['rows', 'Số hàng', 0, 2], ['cols', 'Số cột', 0, 4], ['el', 'Góc ngóc (°)', 0, 15]], radar: [['rpm', 'Vòng / phút', 0, 24]],
   ak176: BARREL(), ak630: BARREL(), ak230: BARREL(), g25: BARREL(), g37: BARREL(), mg127: BARREL(1), mg145: BARREL(1), crane: [['el', 'Góc ngóc (°)', 0, 35]], torpedo: [['n', 'Số ống', 0, 2]], ramp: [['el', 'Góc ngả (°)', 0, 12], ['n', 'Cáp nâng (0 / 1)', 0, 0]],
   vent: [['n', 'Kiểu (1 / 2)', 0, 1]], chaff: [['rows', 'Số hàng', 0, 2], ['cols', 'Số cột', 0, 3], ['el', 'Góc ngóc (°)', 0, 45]], funnel: [['n', 'Dải màu (0–4)', 0, 0]] }).forEach(([k, pf]) => { FIT_KINDS[k].pf = pf; });
 // thứ tự nhóm trong thư viện
-export const FIT_GROUPS = ['Của tôi', 'Cột, radar, ăng-ten', 'Boong, neo, buộc', 'Cứu sinh', 'Đèn, còi', 'Cửa, thang', 'Ống khói, hàng hóa', 'Buồm, dây', 'Vũ khí', 'Máy bay', 'Dưới nước'];
+export const FIT_GROUPS = ['Của tôi', 'Tự vẽ', 'Cột, radar, ăng-ten', 'Boong, neo, buộc', 'Cứu sinh', 'Đèn, còi', 'Cửa, thang', 'Ống khói, hàng hóa', 'Buồm, dây', 'Vũ khí', 'Máy bay', 'Dưới nước'];
 // cỡ mặc định khi đặt mới trên tàu dài L (m)
 export function fitDefaults(kind, L) {
   const K = FIT_KINDS[kind]; if (!K) return null; const k = K.scale ? clamp((L || 60) / 60, 0.6, 1.5) : 1, r = (v) => Math.round(v * 100) / 100;
   const o = { kind, rot: K.rot || 0, l: r(K.l * k), w: r(K.w * k), h: r(K.h * k) };
   for (const e of ['n', 'bl', 'rows', 'cols', 'el']) if (K[e] !== undefined) o[e] = e === 'bl' ? r(K[e] * k) : K[e];
-  if (KINDS2[kind]) for (const [key, , , d] of K.pf || []) if (o[key] === undefined) o[key] = d;
-  if (K.q) o.q = K.q.map((p) => p.slice());
+  if (KINDS2[kind] || KINDS3[kind]) for (const [key, , , d] of K.pf || []) if (o[key] === undefined) o[key] = d;
+  if (K.q) o.q = K.q.map((p) => p.slice()); if (K.pr) o.pr = K.pr.map((p) => p.slice());
   return o;
 }
 // đối xứng sang mạn kia (chi tiết theo điểm: lật tọa độ ngang của từng điểm)
@@ -405,11 +405,11 @@ function mgMount(K, f, o) {
   }
   box(Sh, Math.min(0.35, rcv), 0, 0.12, 0.03, Math.max(w * 0.9, gap + 0.5), big ? 0.6 : 0.45); // tấm chắn
 }
-Object.assign(B, B2);
+Object.assign(B, B2, B3);
 // lớp màu chính của một loại (lớp nhiều tam giác nhất, không kể phần tối / kim loại) — «Màu riêng» của chi tiết đổi lớp này
 const MAIN = {};
 export function mainColor(kind) {
-  if (MAIN[kind] !== undefined) return MAIN[kind]; const K = FIT_KINDS[kind]; if (!K || K.nav || kind === 'containers') return (MAIN[kind] = null);
+  if (MAIN[kind] !== undefined) return MAIN[kind]; const K = FIT_KINDS[kind]; if (!K || K.nav || K.block || kind === 'containers') return (MAIN[kind] = null);
   const accs = Object.fromEntries(['hull', 'super', 'dark', 'deck', 'metal', 'white', 'orange', 'yellow', 'red', 'blue', 'green', 'cgrey', 'black', 'wood', 'bronze', 'boot'].map((c) => [c, new Acc(0, true)])), mv = [];
   // phần quay mang tên lớp màu qua số màu giả
   Object.values(accs).forEach((a, i) => { a.col = i; }); buildFit(Object.assign(fitDefaults(kind, 60), { id: '_', x: 0, y: 0, z: 0 }), accs, mv); const names = Object.keys(accs), cnt = names.map((c) => accs[c].idx.length); for (const m of mv) cnt[m.acc.col] += m.acc.idx.length;
@@ -418,9 +418,9 @@ export function mainColor(kind) {
 // bộ gom của một màu tự chọn «#rrggbb»; accs.$hex do model.js cấp (gom chung mọi chi tiết cùng màu), không có thì dùng màu thượng tầng
 const hexAcc = (accs, c) => (accs.$hex ? accs.$hex(c) : accs.super);
 export function buildFit(f, accs, movers) {
-  const K0 = FIT_KINDS[f.kind]; if (!K0) return null;
+  const K0 = FIT_KINDS[f.kind]; if (!K0 || !B[f.kind]) return null;
   const g = Object.assign(fitDefaults(f.kind, 60), f); for (const k of ['l', 'w', 'h']) g[k] = Math.max(0.03, +g[k] || K0[k]);
-  if (K0.q && !(Array.isArray(g.q) && g.q.length === K0.q.length)) g.q = K0.q.map((p) => p.slice());
+  if (K0.q && !(Array.isArray(g.q) && (K0.qv ? g.q.length >= K0.qv : g.q.length === K0.q.length))) g.q = K0.q.map((p) => p.slice());
   // màu riêng của chi tiết: thay lớp màu chính
   let A = accs; if (typeof f.col === 'string' && f.col[0] === '#' && !K0.nav) { const mc = K0.my ? null : mainColor(f.kind); if (mc) { A = Object.assign({}, accs, { [mc]: hexAcc(accs, f.col) }); if (accs.$hex) Object.defineProperty(A, '$hex', { value: accs.$hex }); } }
   const bb = newBB(), I = { bb }, K = (c, loc) => new TAcc(A[c] || (c === 'hawse' ? A.metal : c === 'wood' || c === 'bronze' ? A.yellow : null) || (c[0] === '#' ? hexAcc(A, c) : null) || A.super, xform(g, loc), bb);

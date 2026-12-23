@@ -47,12 +47,13 @@ test('khối ở hình mạn: bo góc nhưng chân khối sát boong vẫn vuôn
 
 test('chi tiết thư viện: mỗi loại dựng ra khối kín hướng ra ngoài, đúng cỡ; xoay / lấy đối xứng đúng', () => {
   for (const kind of Object.keys(FIT_KINDS)) {
+    if (FIT_KINDS[kind].block) continue; // «Khối đùn»: đặt xong là khối góc 3D, không phải chi tiết
     const accs = Object.fromEntries(['hull', 'super', 'dark', 'deck', 'metal', 'white', 'orange'].map((k) => [k, new Acc(0x888888, true)])), mv = [];
     const f = Object.assign(fitDefaults(kind, 60), { id: 'f1', x: 0, y: 0, z: 5 }), I = buildFit(f, accs, mv);
     const all = [...Object.values(accs), ...mv.map((m) => m.acc)].filter((a) => a.idx.length);
     assert.ok(all.length, kind + ' có hình'); for (const a of all) assert.ok(a.idx.every((k) => k < a.pos.length / 3), kind + ' chỉ số đỉnh');
     assert.ok(all.reduce((s, a) => s + vol(a), 0) > 0, kind + ' thể tích có dấu dương');
-    const hb = I.bb[5] - I.bb[2], hMax = kind === 'crane' ? f.h + f.l : FIT_KINDS[kind].two ? f.h + Math.abs(f.q[1][2]) + 1 : f.h * 1.7; assert.ok(isFinite(hb) && hb > f.h * 0.5 && hb < hMax, kind + ' cao ' + hb.toFixed(2) + ' / ' + f.h); // cần cẩu: h là trụ + ca bin, cần vươn cao hơn
+    const hb = I.bb[5] - I.bb[2], hMax = kind === 'crane' ? f.h + f.l : FIT_KINDS[kind].two || FIT_KINDS[kind].qv ? f.h + Math.abs(f.q[1][2]) + 1 : f.h * 1.7; assert.ok(isFinite(hb) && hb > (kind === 'pipe' ? 0.05 : f.h * 0.5) && hb < hMax, kind + ' cao ' + hb.toFixed(2) + ' / ' + f.h); // cần cẩu: h là trụ + ca bin, cần vươn cao hơn
     if (kind === 'radar') { assert.equal(mv.length, 1); assert.ok(Math.abs(mv[0].pivot[2] - (5 + f.h - 0.45)) < 1e-6, 'tâm quay ở đỉnh bệ'); }
   }
   const run = (rot) => { const accs = Object.fromEntries(['super', 'dark', 'white', 'metal'].map((k) => [k, new Acc(0, true)])); return buildFit({ id: 'r', kind: 'radar', x: 0, y: 0, z: 0, rot, l: 3.2, w: 0.5, h: 1.2 }, accs, []).bb; };

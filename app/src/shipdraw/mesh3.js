@@ -74,9 +74,9 @@ export function aoTexture(THREE, v) {
 function decalTex(THREE, d, dark) {
   if (typeof document === 'undefined') return null;
   const H = 256, W = Math.max(256, Math.round(H * d.w / d.h)), c = document.createElement('canvas'); c.width = Math.min(2048, W); c.height = H; const g = c.getContext('2d');
-  g.font = `bold ${Math.round(H * 0.86)}px "Arial Narrow", "Roboto Condensed", Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = `bold ${Math.round(H * (d.plain ? 0.74 : 0.86))}px "Arial Narrow", "Roboto Condensed", Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
   const tw = g.measureText(d.text).width, k = Math.min(1, c.width * 0.94 / Math.max(1, tw)); g.setTransform(k, 0, 0, 1, c.width / 2 * (1 - k), 0);
-  g.lineJoin = 'round'; g.lineWidth = H * 0.06; g.strokeStyle = dark ? 'rgba(230,234,236,.9)' : 'rgba(20,24,28,.85)'; g.strokeText(d.text, c.width / 2, H * 0.53); g.fillStyle = dark ? '#15191c' : '#f4f6f7'; g.fillText(d.text, c.width / 2, H * 0.53);
+  g.lineJoin = 'round'; g.lineWidth = H * 0.06; g.strokeStyle = dark ? 'rgba(230,234,236,.9)' : 'rgba(20,24,28,.85)'; if (!d.plain) g.strokeText(d.text, c.width / 2, H * 0.53); g.fillStyle = d.col || (dark ? '#15191c' : '#f4f6f7'); g.fillText(d.text, c.width / 2, H * 0.53);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
 // một bộ gom đỉnh (tọa độ tàu) → mesh có gốc tại pivot (tọa độ tàu); T: mớn nước (dùng cho quả neo mặc định của cảnh)
@@ -95,6 +95,8 @@ export function modelGroup(THREE, geom, opt = {}) {
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(r.pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(r.nor, 3));
     if (r.col) geo.setAttribute('color', new THREE.BufferAttribute(r.col, 3)); if (r.win) geo.setAttribute('aWin', new THREE.BufferAttribute(r.win, 2));
     const metal = it.col === 0x3a3f44, mesh = new THREE.Mesh(geo, shipMat(THREE, { color: r.col ? 0xffffff : it.col, vc: !!r.col, side: opt.inside && it.flat ? THREE.FrontSide : THREE.DoubleSide, win: !!r.win, rough: metal ? 0.45 : it.tag === 'deck' ? 0.85 : 0.68, metal: metal ? 0.5 : 0.04 }));
+    // vạch sơn nằm sát mặt vỏ: đẩy về phía mắt nhìn để không nhấp nháy
+    if (it.tag === 'paint') { mesh.material.polygonOffset = true; mesh.material.polygonOffsetFactor = -3; mesh.material.polygonOffsetUnits = -3; mesh.userData.paint = true; }
     if (piv) { mesh.position.set(piv[0], piv[1], piv[2]); if (it.spin) { mesh.userData.spin = it.spin; g.userData.spin.push(mesh); } if (it.steer) { mesh.userData.steer = true; g.userData.steer.push(mesh); } if (it.anchor) { mesh.userData.anchor = it.anchor; g.userData.anchors.push(mesh); } }
     if (opt.shadows) { mesh.castShadow = true; mesh.receiveShadow = true; }
     g.add(mesh);
@@ -115,7 +117,7 @@ export function modelGroup(THREE, geom, opt = {}) {
 // nướng bóng góc khuất cho một nhóm mô hình đã dựng (mọi mesh làm vật che; mesh sơn tàu không quay thì nhận bóng):
 // thay vật liệu bằng bản có lấy mẫu khối ô 3D. Trả thời gian (ms) hoặc -1 nếu không làm được
 export function applyAO(THREE, g, L, opt = {}) {
-  const t0 = performance.now(), meshes = g.children.filter((m) => m.isMesh && !m.userData.decal);
+  const t0 = performance.now(), meshes = g.children.filter((m) => m.isMesh && !m.userData.decal && !m.userData.paint);
   const v = bakeAOVolume(meshes.map((m) => ({ pos: m.geometry.attributes.position.array, off: [m.position.x, m.position.y, m.position.z] })), L, opt); if (!v) return -1;
   const aoT = aoTexture(THREE, v); if (g.userData.aoTex) g.userData.aoTex.dispose(); g.userData.aoTex = aoT.tex;
   for (const m of meshes) { const o = m.material.userData.o; if (!o || m.position.lengthSq() > 0) continue; const old = m.material; m.material = shipMat(THREE, Object.assign({}, o, { ao: aoT })); old.dispose(); }
@@ -126,7 +128,7 @@ export function applyAO(THREE, g, L, opt = {}) {
 export function mergeMeshes(THREE, g) {
   const groups = new Map();
   for (const m of g.children) {
-    if (!m.isMesh || m.userData.decal || m.userData.spin || m.userData.steer || m.userData.anchor || m.position.lengthSq() > 0 || !m.material.userData.o) continue;
+    if (!m.isMesh || m.userData.decal || m.userData.paint || m.userData.spin || m.userData.steer || m.userData.anchor || m.position.lengthSq() > 0 || !m.material.userData.o) continue;
     const o = m.material.userData.o, key = [o.rough, o.metal, o.side, o.ao ? 1 : 0].join('|'); (groups.get(key) || groups.set(key, []).get(key)).push(m);
   }
   for (const list of groups.values()) {
@@ -147,8 +149,10 @@ export function mergeMeshes(THREE, g) {
   }
   return g;
 }
+// cạnh lớn nhất của một chi tiết (chi tiết theo điểm: khoảng giữa các điểm; khối tròn xoay: theo biên dạng)
+function fitSpan(f) { let m = Math.max(+f.l || 0, +f.w || 0, +f.h || 0); if (Array.isArray(f.q)) for (const p of f.q) for (const q of f.q) m = Math.max(m, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])); if (Array.isArray(f.pr)) for (const [r, h] of f.pr) m = Math.max(m, 2 * r, h); return m; }
 // mô hình xa (LOD): bỏ lan can và chi tiết thư viện nhỏ (cạnh lớn nhất dưới 2,5 m)
-export function farModel(model) { return Object.assign({}, model, { fits: (model.fits || []).filter((f) => Math.max(+f.l || 0, +f.w || 0, +f.h || 0) >= 2.5), opts: Object.assign({}, model.opts, { rails: false, roofRails: false }) }); }
+export function farModel(model) { return Object.assign({}, model, { fits: (model.fits || []).filter((f) => fitSpan(f) >= 2.5), opts: Object.assign({}, model.opts, { rails: false, roofRails: false }) }); }
 // gộp bản gần / bản xa thành THREE.LOD (renderer tự chọn theo khoảng cách tới camera)
 export function lodGroup(THREE, near, far, dist) { const l = new THREE.LOD(); l.addLevel(near, 0); if (far) l.addLevel(far, dist); return l; }
 // bầu trời dịu làm nguồn phản chiếu cho sơn tàu (PBR): trời xanh nhạt, chân trời sáng, mặt biển tối

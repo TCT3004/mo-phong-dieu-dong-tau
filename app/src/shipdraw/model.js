@@ -45,7 +45,21 @@ function table(xa, xf, n, f) {
   for (let i = 0; i <= n; i++) if (!ok[i]) { let a = i - 1, b = i + 1; while (a >= 0 && !ok[a]) a--; while (b <= n && !ok[b]) b++; v[i] = a < 0 ? v[b] : b > n ? v[a] : v[a] + (v[b] - v[a]) * (i - a) / (b - a); }
   return (x) => { const t = clamp((x - xa) / (xf - xa), 0, 1) * n, i = Math.min(n - 1, Math.floor(t)); return v[i] + (v[i + 1] - v[i]) * (t - i); };
 }
-function hullModel(ship, hsA, htA, sec) {
+// nội suy bậc ba không vượt đỉnh (PCHIP) qua các điểm (xs tăng dần); ngoài khoảng thì giữ giá trị đầu mút
+export function pchip(xs, ys) {
+  const n = xs.length; if (n === 1) return () => ys[0]; const h = [], d = [], m = new Array(n).fill(0); for (let i = 0; i + 1 < n; i++) { h.push(Math.max(1e-9, xs[i + 1] - xs[i])); d.push((ys[i + 1] - ys[i]) / h[i]); }
+  for (let i = 1; i + 1 < n; i++) if (d[i - 1] * d[i] > 0) { const a = 2 * h[i] + h[i - 1], b = h[i] + 2 * h[i - 1]; m[i] = (a + b) / (a / d[i - 1] + b / d[i]); } m[0] = d[0]; m[n - 1] = d[n - 2];
+  return (x) => { if (x <= xs[0]) return ys[0]; if (x >= xs[n - 1]) return ys[n - 1]; let i = 0; while (x > xs[i + 1]) i++; const t = (x - xs[i]) / h[i], t2 = t * t, t3 = t2 * t; return ys[i] * (2 * t3 - 3 * t2 + 1) + m[i] * h[i] * (t3 - 2 * t2 + t) + ys[i + 1] * (3 * t2 - 2 * t3) + m[i + 1] * h[i] * (t3 - t2); };
+}
+// dáng một mặt cắt: nửa bề rộng theo độ cao tương đối (0 đáy → 1 mép boong), chia cho chỗ rộng nhất
+const NZS = 32;
+function secTable(sec, closed = true) {
+  const bb = bbox(sec), tab = []; let mx = 1e-6; for (let k = 0; k <= NZS; k++) { const r = atV(sec, bb[1] + (bb[3] - bb[1]) * clamp(k / NZS, 0.002, 0.998), closed), w = r ? Math.max(Math.abs(r[0]), Math.abs(r[1])) : tab.length ? tab[tab.length - 1] : 0; tab.push(w); mx = Math.max(mx, w); }
+  return { tab: tab.map((w) => w / mx), w: mx, z0: bb[1], z1: bb[3] };
+}
+// secs: [{ x, pts, closed }] — một mặt cắt thì áp dáng cho cả tàu như trước; từ hai mặt cắt thì dáng vỏ chuyển dần qua từng mặt cắt
+function hullModel(ship, hsA, htA, secs) {
+  const sec = secs && secs.length === 1 ? secs[0].pts : null, multi = secs && secs.length > 1 ? secs.map((q) => Object.assign(secTable(q.pts, q.closed), { x: q.x })).sort((a, b) => a.x - b.x).filter((q, i, A) => !i || q.x - A[i - 1].x > 0.02) : null;
   const L = ship.L, B = ship.B, D = ship.D, T = ship.T, cb = clamp(ship.cb || 0.55, 0.35, 0.85);
   const sideBB = hsA.length ? bbox(hsA.flat()) : null, xa = sideBB ? sideBB[0] : -L / 2, xf = sideBB ? sideBB[2] : L / 2, Ls = xf - xa;
   const xi = (x) => (x - xa) / Ls;
@@ -54,7 +68,9 @@ function hullModel(ship, hsA, htA, sec) {
   const NT = 240, eps = Ls / NT * 0.01;
   const zbT = hsA.length ? table(xa, xf, NT, (x) => { const r = atHs(hsA, clamp(x, xa + eps, xf - eps)); return r ? r[0] : null; }) : null;
   const ztT = hsA.length ? table(xa, xf, NT, (x) => { const r = atHs(hsA, clamp(x, xa + eps, xf - eps)); return r ? r[1] : null; }) : null;
-  const zBot = zbT || zBot0, zTop = ztT || zTop0;
+  // chưa vẽ hình mạn mà có nhiều mặt cắt: đáy và mép boong theo mặt cắt
+  const ends = (k, f0) => { const xs = multi.map((q) => q.x), v = multi.map((q) => q[k]); if (xs[0] > xa + 0.01) { v.unshift(v[0] + f0(xa) - f0(xs[0])); xs.unshift(xa); } if (xs[xs.length - 1] < xf - 0.01) { v.push(v[v.length - 1] + f0(xf) - f0(xs[xs.length - 1])); xs.push(xf); } return pchip(xs, v); };
+  const zBot = zbT || (multi ? ends('z0', zBot0) : zBot0), zTop = ztT || (multi ? ends('z1', zTop0) : zTop0);
   const plan0 = (x) => { const q = xi(x), m2 = 0.5 + 0.15 * (cb - 0.5), m1 = 0.22; let f = 1; if (q > m2) f = Math.max(0, 1 - ((q - m2) / (1 - m2)) ** 1.8) ** 0.75; else if (q < m1) f = 0.78 + 0.22 * Math.max(0, q / m1) ** 0.8; return B / 2 * f; };
   let hbS = plan0, hbP = plan0;
   if (htA.length) { // mặt boong: vẽ một nửa → lấy |y| lớn nhất (đối xứng); vẽ đủ hai mạn → mỗi mạn theo nét của mạn đó (giữ chỗ lõm một bên). Ngoài vùng có mặt boong thì theo dáng mặc định nối tiếp
@@ -62,22 +78,32 @@ function hullModel(ship, hsA, htA, sec) {
     const mk = (pick) => { const raw = table(xa, xf, NT, (x) => { if (x < tb[0] - 1e-9 || x > tb[2] + 1e-9) return null; const r = atHs(htA, clamp(x, tb[0] + e2, tb[2] - e2)); return r ? Math.max(0, pick(r)) : null; }); if (!raw) return plan0; const k0 = raw(tb[0]) / Math.max(1e-6, plan0(tb[0])), k1 = raw(tb[2]) / Math.max(1e-6, plan0(tb[2])); return (x) => (x < tb[0] ? plan0(x) * k0 : x > tb[2] ? (tb[2] >= xf - 0.02 * Ls ? 0 : plan0(x) * k1) : raw(x)); };
     if (full) { hbS = mk((r) => r[1]); hbP = mk((r) => -r[0]); } else hbS = hbP = mk((r) => Math.max(Math.abs(r[0]), Math.abs(r[1])));
   }
+  // nhiều mặt cắt: vỏ đi đúng qua bề rộng của từng mặt cắt (mặt boong / dáng mặc định giữ vai trò dáng giữa các mặt cắt)
+  if (multi) { const a = hbS, b = hbP, xs = multi.map((q) => q.x), v = multi.map((q) => clamp(q.w / Math.max(0.05, a(q.x), b(q.x)), 0.1, 8)); if (xs[xs.length - 1] < xf - 0.01) { xs.push(xf); v.push(1); } const k = pchip(xs, v); hbS = (x) => a(x) * k(x); hbP = (x) => b(x) * k(x); }
   const hb = (x) => Math.max(hbS(x), hbP(x)), hbs = (x, s) => (s > 0 ? hbS(x) : hbP(x));
   let Smid;
   if (sec) { const bb = bbox(sec), tab = []; let mx = 1e-6; for (let k = 0; k <= 24; k++) { const r = atV(sec, bb[1] + (bb[3] - bb[1]) * clamp(k / 24, 0.002, 0.998)); const w = r ? Math.max(Math.abs(r[0]), Math.abs(r[1])) : 0; tab.push(w); mx = Math.max(mx, w); } const t2 = tab.map((w) => w / mx); Smid = (z) => { const f = clamp(z, 0, 1) * 24, i = Math.min(23, Math.floor(f)); return t2[i] + (t2[i + 1] - t2[i]) * (f - i); }; }
   else { const p = Math.max(1.3, 1.5 + 6 * (cb - 0.4)); Smid = (z) => 1 - (1 - clamp(z, 0, 1)) ** p; }
-  const S = (x, z) => { const vb = clamp((xi(x) - 0.72) / 0.28, 0, 1) ** 1.3; return (1 - vb) * Smid(z) + vb * clamp(z, 0, 1) ** 0.85; };
+  let S = (x, z) => { const vb = clamp((xi(x) - 0.72) / 0.28, 0, 1) ** 1.3; return (1 - vb) * Smid(z) + vb * clamp(z, 0, 1) ** 0.85; };
+  if (multi) {
+    // lưới dáng (x × độ cao): từng độ cao nội suy trơn qua các mặt cắt; trước mặt cắt đầu mũi thì chuyển dần sang sống mũi chữ V
+    const NX = 160, xs = multi.map((q) => q.x), stem = xs[xs.length - 1] < xf - 0.02 * Ls, X = stem ? [...xs, xf] : xs, G = Array.from({ length: NX + 1 }, () => new Float64Array(NZS + 1));
+    for (let k = 0; k <= NZS; k++) { const f = pchip(X, stem ? [...multi.map((q) => q.tab[k]), clamp(k / NZS, 0, 1) ** 0.85] : multi.map((q) => q.tab[k])); for (let i = 0; i <= NX; i++) G[i][k] = clamp(f(xa + Ls * i / NX), 0, 1); }
+    S = (x, z) => { const a = clamp(xi(x), 0, 1) * NX, i = Math.min(NX - 1, Math.floor(a)), b = clamp(z, 0, 1) * NZS, k = Math.min(NZS - 1, Math.floor(b)), u = a - i, v = b - k; return (G[i][k] * (1 - u) + G[i + 1][k] * u) * (1 - v) + (G[i][k + 1] * (1 - u) + G[i + 1][k + 1] * u) * v; };
+  }
   // nửa bề rộng mặt vỏ tại (x, z) của mạn s
   const yAt = (x, z, s) => { const zb = zBot(x), zt = zTop(x); return hbs(x, s) * S(x, clamp((z - zb) / Math.max(0.01, zt - zb), 0, 1)); };
-  return { xa, xf, L: Ls, zBot, zTop, hb, hbs, S, T, yAt };
+  return { xa, xf, L: Ls, zBot, zTop, hb, hbs, S, T, yAt, nsec: secs ? secs.length : 0, secX: multi ? multi.map((q) => q.x) : [] };
 }
 function buildHull(H, sh) {
-  const acc = new Acc(sh.hull, false, 'hullside'), dk = new Acc(sh.deck, false, 'deck'), T = H.T, NS = 72;
-  let zMax = 0; const xs = []; for (let i = 0; i < NS; i++) { const x = H.xa + H.L * (1 - Math.cos(Math.PI * i / (NS - 1))) / 2; xs.push(x); zMax = Math.max(zMax, H.zTop(x)); }
+  const acc = new Acc(sh.hull, false, 'hullside'), dk = new Acc(sh.deck, false, 'deck'), T = H.T, N0 = H.secX.length ? 104 : 72, KZ = H.secX.length ? 16 : 10, KB = H.secX.length ? 9 : 5;
+  let zMax = 0; const xs = []; for (let i = 0; i < N0; i++) xs.push(H.xa + H.L * (1 - Math.cos(Math.PI * i / (N0 - 1))) / 2);
+  // mặt cắt người dùng vẽ: có hàng đỉnh đúng tại đó
+  for (const x of H.secX) if (x > H.xa + 0.05 && x < H.xf - 0.05 && !xs.some((q) => Math.abs(q - x) < 0.02)) xs.push(x); xs.sort((a, b) => a - b); const NS = xs.length; for (const x of xs) zMax = Math.max(zMax, H.zTop(x));
   // mức độ cao cố định để đường nước và dải sơn mớn nước sắc nét (mức trùng nhau chia hai màu)
   const lv = [], add = (z, c, brk) => lv.push({ z, c, brk });
-  for (let k = 0; k <= 5; k++) add((T - 0.25) * k / 5, sh.anti); add(T - 0.25, sh.boot, true); add(T + 0.35, sh.boot); add(T + 0.35, sh.hull, true);
-  for (let k = 1; k <= 10; k++) add(T + 0.35 + (zMax - T - 0.35) * k / 10, sh.hull);
+  for (let k = 0; k <= KB; k++) add((T - 0.25) * k / KB, sh.anti); add(T - 0.25, sh.boot, true); add(T + 0.35, sh.boot); add(T + 0.35, sh.hull, true);
+  for (let k = 1; k <= KZ; k++) add(T + 0.35 + (zMax - T - 0.35) * k / KZ, sh.hull);
   const R = xs.map((x) => { const zb = H.zBot(x), zt = Math.max(zb + 0.01, H.zTop(x)), wS = H.hbs(x, 1), wP = H.hbs(x, -1); return lv.map((l) => { const z = clamp(l.z, zb, zt), f = H.S(x, (z - zb) / (zt - zb)); return { s: acc.v(x, wS * f, z, l.c), p: acc.v(x, -wP * f, z, l.c) }; }); });
   for (let i = 0; i + 1 < NS; i++) for (let k = 0; k + 1 < lv.length; k++) { if (lv[k + 1].brk) continue; const a = R[i][k], b = R[i + 1][k], c = R[i + 1][k + 1], d = R[i][k + 1]; acc.quad(a.s, b.s, c.s, d.s); acc.quad(a.p, d.p, c.p, b.p); }
   // đáy: nối mép dưới hai mạn suốt chiều dài (mặt cắt đáy bằng / tròn không để hở khe)
@@ -108,6 +134,30 @@ function hullDecals(H, text) {
   return out;
 }
 
+// chữ và vạch sơn trên vỏ (`opts.marks`): t 'mui' chữ hai bên mũi · 'man' chữ hai bên mạn (x: tâm chữ, m từ lái) · 'lai' chữ trên vách lái
+//   { text, h cao chữ, dz từ mép boong xuống tâm chữ, x, col } · 'doc' vạch dọc { dz mép trên cách mép boong, w bề rộng, x0, x1 (m từ lái, trống = suốt), wl: true = song song đường nước, dz tính từ đường nước lên }
+//   · 'cheo' vạch chéo { x tâm vạch đầu, w, gap cách nhau, n số vạch, ang độ nghiêng (dương: ngả về mũi), dn / dup: chừa dưới / trên }
+export const MARK_DEF = { mui: { text: 'TÊN TÀU', h: 0.5, dz: 0.8, x: '', col: '#f4f6f7' }, man: { text: 'TÊN TÀU', h: 0.6, dz: 1, x: 30, col: '#f4f6f7' }, lai: { text: 'TÊN TÀU', h: 0.45, dz: 0.8, col: '#f4f6f7' }, doc: { dz: 0.3, w: 0.35, x0: '', x1: '', wl: false, col: '#1f5fa8' }, cheo: { x: 45, w: 2, gap: 0.6, n: 1, ang: 25, col: '#1f5fa8' } };
+function hullMarks(H, marks) {
+  const decals = [], bands = [], xs = (v, d) => (v === '' || v === undefined || v === null || !isFinite(+v) ? d : H.xa + +v), N = (v, d) => (v === '' || v === undefined || v === null || !isFinite(+v) ? d : +v);
+  for (const m0 of marks || []) {
+    const D = MARK_DEF[m0.t]; if (!D) continue; const m = Object.assign({}, D, m0), col = /^#[0-9a-f]{6}$/i.test(m.col || '') ? m.col : D.col;
+    if (m.t === 'mui' || m.t === 'man' || m.t === 'lai') {
+      const t = String(m.text || '').trim().slice(0, 40); if (!t) continue; const cap = clamp(N(m.h, 0.5), 0.05, 8), hh = cap * 1.89, w = cap * (0.86 * t.length + 0.6), dz = N(m.dz, 0.8);
+      if (m.t === 'lai') { const x = H.xa, zt = H.zTop(x) - dz, w2 = Math.min(w, 2 * Math.max(0.2, H.yAt(x, zt, 1)) * 0.94); decals.push({ s: 0, text: t, col, plain: true, pos: [[-1, 0], [1, 0], [1, 1], [-1, 1]].flatMap(([a, b]) => [x - 0.03, a * w2 / 2, zt - hh / 2 + b * hh]), uv: [0, 0, 1, 0, 1, 1, 0, 1], idx: [0, 1, 2, 0, 2, 3], w: w2, h: hh }); continue; }
+      const xc = xs(m.x, m.t === 'mui' ? H.xf - 0.1 * H.L - w / 2 : (H.xa + H.xf) / 2), x0 = xc - w / 2;
+      // chữ chạy theo mép boong (cong theo boong), bám mặt vỏ
+      for (const s of [1, -1]) { const pos = [], uv = [], idx = [], NX = 32, NZ = 5; for (let j = 0; j <= NZ; j++) for (let i = 0; i <= NX; i++) { const x = clamp(x0 + w * i / NX, H.xa, H.xf), z = Math.min(H.zTop(x) - 0.02, H.zTop(x) - dz - hh / 2 + hh * j / NZ); pos.push(x, s * (H.yAt(x, z, s) + 0.035), z); uv.push(s > 0 ? i / NX : 1 - i / NX, j / NZ); } for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const a = j * (NX + 1) + i, b = a + 1, c = a + NX + 2, d = a + NX + 1; idx.push(a, b, c, a, c, d); } decals.push({ s, text: t, col, plain: true, pos, uv, idx, w, h: hh }); }
+      continue;
+    }
+    const acc = new Acc(parseInt(col.slice(1), 16), false, 'paint'), grid = (P, NX, NZ, s) => { const I = []; for (let j = 0; j <= NZ; j++) for (let i = 0; i <= NX; i++) { const [x, z] = P(i / NX, j / NZ), zz = clamp(z, H.zBot(x) + 0.02, H.zTop(x) - 0.01); I.push(acc.v(x, s * (H.yAt(x, zz, s) + 0.028), zz)); } for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const a = I[j * (NX + 1) + i], b = I[j * (NX + 1) + i + 1], c = I[(j + 1) * (NX + 1) + i + 1], d = I[(j + 1) * (NX + 1) + i]; if (s > 0) acc.quad(a, b, c, d); else acc.quad(a, d, c, b); } };
+    if (m.t === 'doc') { const a = clamp(xs(m.x0, H.xa), H.xa, H.xf), b = clamp(xs(m.x1, H.xf - 0.02), H.xa, H.xf), w = clamp(N(m.w, 0.35), 0.02, 20), dz = N(m.dz, 0.3); if (b - a > 0.1) for (const s of [1, -1]) grid((u, v) => { const x = a + (b - a) * u; return [x, m.wl ? H.T + dz + w * v : H.zTop(x) - dz - w + w * v]; }, 90, Math.max(2, Math.ceil(w / 0.35)), s); }
+    else { const w = clamp(N(m.w, 2), 0.05, 40), k = Math.tan(clamp(N(m.ang, 25), -70, 70) * Math.PI / 180), n = clamp(Math.round(N(m.n, 1)), 1, 12), g = N(m.gap, 0.6); for (let i = 0; i < n; i++) { const xc = xs(m.x, 0) - i * (w + g), z0 = H.T + 0.36; for (const s of [1, -1]) grid((u, v) => { const xm = clamp(xc, H.xa, H.xf), zt = H.zTop(xm) + 0.6, z = z0 + (zt - z0) * v, x = clamp(xc + (z - (z0 + zt) / 2) * k + (u - 0.5) * w, H.xa + 0.01, H.xf - 0.02); return [x, z]; }, Math.max(4, Math.ceil(w / 0.4)), 18, s); } }
+    if (acc.idx.length) bands.push(acc);
+  }
+  return { decals, bands };
+}
+
 // nét đã làm mượt của một chi tiết (mét): khối (thượng tầng…) ở hình mạn / mũi / lái thì các điểm sát chân khối tự giữ góc sắc
 export function partShape(raw, p, vk, role) {
   if (p.kind === 'point' || !(p.curve || p.fillet > 0)) return raw;
@@ -115,29 +165,50 @@ export function partShape(raw, p, vk, role) {
   if (['block', 'wing', 'bulwark'].includes(role) && vk !== 'top') { const zm = Math.min(...raw.map((q) => q[1])); sharp = [...new Set([...sharp, ...raw.map((q, i) => (q[1] <= zm + 0.05 ? i : -1)).filter((i) => i >= 0)])]; }
   return shapePts(raw, { curve: p.curve, sharp, fillet: p.fillet, closed: p.kind !== 'line' });
 }
-// ---------- dựng toàn bộ ----------
-// model: { views:[{ id, kind, refs, dims }], parts:[{ id, view, type, pts, kind, num:{h,w,l}, note, curve, sharp, fillet, win, grp }], fits:[…], opts:{ shade, colors, roofDeck, rails, roofRails, hullNo } }
-// ship: { L, B, D, T, cb }
-export function buildModel(model, ship) {
-  const warn = [], cals = {}, opts = model.opts || {}, sh = shipColors(opts);
-  for (const v of model.views || []) { const c = calibrate(v, ship); cals[v.id] = c; if (!c.ok) warn.push(v.name + ': ' + c.msg); }
-  const P = [];
+// các nét đã đổi sang mét (tọa độ tàu) của mọi hình chiếu có tỷ lệ; only: chỉ lấy vai trò bắt đầu bằng chữ này
+function shipParts(model, ship, warn = [], only = '') {
+  const cals = {}, P = []; for (const v of model.views || []) { const c = calibrate(v, ship); cals[v.id] = c; if (!c.ok) warn.push(v.name + ': ' + c.msg); }
   for (const p of model.parts || []) {
     const v = (model.views || []).find((q) => q.id === p.view), c = v && cals[v.id]; if (!c || !c.ok || !p.pts || !p.pts.length) continue;
-    const r = resolve(p.type); if (!r.leaf) continue;
+    const r = resolve(p.type); if (!r.leaf || (only && !r.node.role.startsWith(only))) continue;
     const raw = p.pts.map((q) => c.toShip(q)), pts = partShape(raw, p, v.kind, r.node.role);
     P.push({ p, vk: v.kind, node: r.node, role: r.node.role, key: p.type.join('/'), pts, raw, bb: bbox(pts), closed: p.kind !== 'line' && p.kind !== 'point' });
   }
+  return P;
+}
+// thân tàu từ hình mạn, mặt boong và các mặt cắt (mặt cắt được vẽ hở: nửa sườn từ ky lên mép boong; `sx` = vị trí dọc ÷ chiều dài, 0 ở giữa tàu)
+function hullOf(P, ship) {
   const all = (role, kinds) => P.filter((q) => q.role === role && kinds.includes(q.vk) && q.closed && q.pts.length >= 3);
-  const hs = all('hullSide', ['side']), ht = all('hullTop', ['top']), sec = all('hullSection', ['front', 'back'])[0];
-  const H = hullModel(ship, hs.map((q) => q.pts), ht.map((q) => q.pts), sec && sec.pts), items = [];
-  items.push(...buildHull(H, sh));
-  const deckZ = (x) => H.zTop(clamp(x, H.xa, H.xf)), hbAt = (x) => Math.max(0.3, H.hb(clamp(x, H.xa, H.xf)));
+  const secs = P.filter((q) => q.role === 'hullSection' && (q.vk === 'front' || q.vk === 'back') && q.p.kind !== 'point' && q.pts.length >= (q.closed ? 3 : 2) && q.bb[3] - q.bb[1] > 0.1).map((q) => ({ x: (+q.p.sx || 0) * ship.L, pts: q.pts, closed: q.closed, id: q.p.id })).filter((q, i, A) => A.findIndex((o) => Math.abs(o.x - q.x) < 0.02) === i); // hai mặt cắt cùng chỗ: lấy cái vẽ trước
+  return hullModel(ship, all('hullSide', ['side']).map((q) => q.pts), all('hullTop', ['top']).map((q) => q.pts), secs);
+}
+// chỉ dựng thân tàu (kéo điểm mặt cắt trên 3D): { H, items: [vỏ, boong] }
+export function hullOnly(model, ship) { const H = hullOf(shipParts(model, ship, [], 'hull'), ship); return { H, items: buildHull(H, shipColors(model.opts || {})) }; }
+// nửa sườn của thân tàu đang có tại x: [[y, z]…] từ ky lên mép boong (tạo mặt cắt để nắn)
+export function hullSectionAt(H, x, n = 7) { const zb = H.zBot(x), zt = H.zTop(x), w = Math.max(H.hbs(x, 1), H.hbs(x, -1)), o = []; for (let k = 0; k < n; k++) { const f = [0, 0.07, 0.2, 0.4, 0.62, 0.82, 1][Math.round(k * 6 / (n - 1))]; o.push([w * H.S(x, f), zb + (zt - zb) * f]); } return o; }
+// ---------- bộ gom theo màu ----------
+function makeAccs(sh) {
   // super / hull: khối (nóc khối tô màu boong nếu chọn); fsuper: chi tiết cùng màu thượng tầng nhưng không tô nóc
   const accs = { hull: new Acc(sh.hull, true, 'roof'), super: new Acc(sh.super, true, 'roof'), fsuper: new Acc(sh.super, true), dark: new Acc(sh.dark, true), deck: new Acc(sh.deck, true), metal: new Acc(0x3a3f44, true), white: new Acc(0xd8dcdf, true), orange: new Acc(0xd9762b, true), yellow: new Acc(0xd9a62a, true), red: new Acc(0x9c3428, true), blue: new Acc(0x2c5684, true), green: new Acc(0x3c7350, true), cgrey: new Acc(0x8b9196, true), black: new Acc(0x1d1f21, true), wood: new Acc(0x6a3b22, true), bronze: new Acc(0xb08a3c, true), boot: new Acc(sh.anti, true) };
   // màu riêng «#rrggbb»: mỗi màu một bộ gom (roof: nóc nằm ngang vẫn sơn màu boong)
   const hexA = (hex, roof) => { const k = (roof ? 'R' : 'C') + hex.toLowerCase(); return accs[k] || (accs[k] = new Acc(parseInt(hex.slice(1), 16) || 0, true, roof ? 'roof' : '')); };
   const faccs = { ...accs, super: accs.fsuper }; Object.defineProperty(faccs, '$hex', { value: (c) => hexA(c, false) });
+  return { accs, faccs, hexA };
+}
+// dựng riêng một chi tiết thư viện (kéo điểm nắm trên 3D: không phải dựng lại cả tàu) → các khối như `items` của buildModel
+export function fitItems(model, f) {
+  const { accs, faccs } = makeAccs(shipColors(model.opts || {})), mv = []; if (model.lib) registerLib(model.lib); buildFit(f, faccs, mv);
+  const out = Object.values(accs).filter((a) => a.idx.length); for (const m of mv) if (m.acc.idx.length) { m.acc.pivot = m.pivot; out.push(m.acc); } return out;
+}
+// ---------- dựng toàn bộ ----------
+// model: { views:[{ id, kind, refs, dims }], parts:[{ id, view, type, pts, kind, num:{h,w,l}, note, curve, sharp, fillet, win, grp }], fits:[…], opts:{ shade, colors, roofDeck, rails, roofRails, hullNo } }
+// ship: { L, B, D, T, cb }
+export function buildModel(model, ship) {
+  const warn = [], opts = model.opts || {}, sh = shipColors(opts), P = shipParts(model, ship, warn);
+  const H = hullOf(P, ship), items = [];
+  items.push(...buildHull(H, sh));
+  const deckZ = (x) => H.zTop(clamp(x, H.xa, H.xf)), hbAt = (x) => Math.max(0.3, H.hb(clamp(x, H.xa, H.xf)));
+  const { accs, faccs, hexA } = makeAccs(sh);
   if (model.lib) registerLib(model.lib);
   const colOfGrp = (grp) => { const o = grp.find((q) => /^#[0-9a-f]{6}$/i.test(q.p.col || '')); return o ? { col: o.p.col, roof: !o.p.flat } : null; };
   const accFor = (node, grp) => { const c = grp && colOfGrp(grp); return c ? hexA(c.col, c.roof) : accs[node.color] || accs.super; };
@@ -208,7 +279,9 @@ export function buildModel(model, ship) {
         let res = null; mark(ids, () => { res = buildCornerSolid(acc, D); }); acc.wb = null;
         const xs = []; const stp = Math.max(0.25, (x1c - x0c) / 40); for (let x = x0c + 0.005; x < x1c; x += stp) xs.push(x); xs.push(x1c - 0.005);
         for (const r of R) for (const p of r) for (const e of [-0.006, 0.006]) if (p[0] + e > x0c && p[0] + e < x1c) xs.push(p[0] + e);
-        const slices = sliceTris(res ? res.T : [], [...new Set(xs.map((v) => +v.toFixed(4)))].sort((a, b) => a - b));
+        // khối nhiều góc sát nhau: bỏ bớt lát cắt gần trùng (lát cắt chỉ dùng cho lan can nóc, hình tự sinh, điểm nắm)
+        const xa0 = [...new Set(xs.map((v) => +v.toFixed(4)))].sort((a, b) => a - b), gap = xa0.length > 140 ? (x1c - x0c) / 140 : 0, xk = []; xa0.forEach((v, i) => { if (!xk.length || i === xa0.length - 1 || v - xk[xk.length - 1] >= gap) xk.push(v); });
+        const slices = sliceTris(res ? res.T : [], xk);
         for (const id of ids) src[id] = (src[id] || '') + ' — đã chỉnh góc trên 3D';
         blocks.push({ q, x0: x0c, x1: x1c, z1: z1c, ym: ymc, bridge: !!q.node.bridge });
         solids.push({ ids, gid: ref.p.id, type: ref.p.type.slice(), cat: cat(ref), role: q.role, slices, corners: R, cornerOpts: { curve: !!c3.curve, fillet: c3.fillet || 0, sharp: (c3.sharp || []).slice() }, c3: c3o.p.id, sym: !!c3.sym, has: { side: !!side, top: !!top, front: !!fp, back: !!bp }, x0: x0c, x1: x1c, z0: zlc, z1: z1c });
@@ -396,9 +469,10 @@ export function buildModel(model, ship) {
   // phần quay (radar): mỗi cái một khối riêng có tâm quay
   for (const m of movers) { if (!m.acc.idx.length) continue; m.acc.pivot = m.pivot; m.acc.spin = m.rpm; if (m.steer) m.acc.steer = true; items.push(m.acc); (ranges[m.id] || (ranges[m.id] = [])).push({ it: items.length - 1, t0: 0, t1: m.acc.idx.length / 3 }); }
   for (const a of anchs) { if (!a.acc.idx.length) continue; a.acc.pivot = a.pivot; a.acc.anchor = { side: a.side, bow: a.bow }; items.push(a.acc); (ranges[a.id] || (ranges[a.id] = [])).push({ it: items.length - 1, t0: 0, t1: a.acc.idx.length / 3 }); }
-  for (const q of P) if (q.role.startsWith('hull')) ranges[q.p.id] = [0, 1].map((it) => ({ it, t0: 0, t1: items[it].idx.length / 3 }));
+  const marks = hullMarks(H, opts.marks), hx = [0, 1]; for (const b of marks.bands) { hx.push(items.length); items.push(b); }
+  for (const q of P) if (q.role.startsWith('hull')) ranges[q.p.id] = hx.map((it) => ({ it, t0: 0, t1: items[it].idx.length / 3 }));
   const fitBB = {}; for (const [id, I] of Object.entries(fitInfo)) fitBB[id] = I.bb;
-  return { items, lights, eye, flag, links, src, ranges, solids, auto: autoViews(solids), fitBB, colors: sh, roofDeck: opts.roofDeck !== false, decals: hullDecals(H, opts.hullNo), hullNoCol: opts.hullNoCol || (((sh.hull >> 16 & 255) * 0.3 + (sh.hull >> 8 & 255) * 0.59 + (sh.hull & 255) * 0.11) > 150 ? 'k' : 'w'), bridge: br ? { xf: br.x1, hb: br.ym, z1: br.z1 } : null, hull: H, areas: areas(items, ship.T), warn: [...new Set(warn)], dims: { L: H.L, B: 2 * Math.max(...Array.from({ length: 41 }, (_, i) => H.hb(H.xa + H.L * i / 40))), xa: H.xa, xf: H.xf, fb: deckZ(0) - ship.T, T: ship.T } };
+  return { items, lights, eye, flag, links, src, ranges, solids, auto: autoViews(solids), fitBB, colors: sh, roofDeck: opts.roofDeck !== false, decals: [...hullDecals(H, opts.hullNo), ...marks.decals], hullNoCol: opts.hullNoCol || (((sh.hull >> 16 & 255) * 0.3 + (sh.hull >> 8 & 255) * 0.59 + (sh.hull & 255) * 0.11) > 150 ? 'k' : 'w'), bridge: br ? { xf: br.x1, hb: br.ym, z1: br.z1 } : null, hull: H, areas: areas(items, ship.T), warn: [...new Set(warn)], dims: { L: H.L, B: 2 * Math.max(...Array.from({ length: 41 }, (_, i) => H.hb(H.xa + H.L * i / 40))), xa: H.xa, xf: H.xf, fb: deckZ(0) - ship.T, T: ship.T } };
 }
 
 // ---------- hình chiếu tự sinh từ khối đã dựng ----------
